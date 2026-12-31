@@ -24,6 +24,8 @@ import java.time.Instant
 
 /** Prefixo MIME usado pelo Drive para sua família de documentos, pastas e atalhos. */
 private const val GOOGLE_NATIVE_MIME_PREFIX = "application/vnd.google-apps."
+/** Tipo exato usado no filtro remoto e na conferência dos resultados do seletor. */
+private const val FOLDER_MIME = "application/vnd.google-apps.folder"
 
 /** Limite decimal do envio direto com metadados e conteúdo em um único POST. */
 private const val DIRECT_UPLOAD_LIMIT = 5_000_000L
@@ -45,7 +47,7 @@ data class DriveFileSummary(
     val parents: List<String> = emptyList(),
 ) {
     /** Identifica uma pasta pelo tipo exato que o Drive atribui a ela. */
-    val isFolder: Boolean get() = mimeType == "application/vnd.google-apps.folder"
+    val isFolder: Boolean get() = mimeType == FOLDER_MIME
 
     /** Identifica a família de tipos do Google pelo prefixo MIME, incluindo pastas e atalhos. */
     val isGoogleNative: Boolean get() = mimeType.startsWith(GOOGLE_NATIVE_MIME_PREFIX)
@@ -153,14 +155,40 @@ class DriveApiClient internal constructor(
      */
     suspend fun listFiles(folderId: String): List<DriveFileSummary> {
         require(folderId.isNotBlank()) { "Informe o ID da pasta do Drive." }
-        // A consulta tem sua própria sintaxe para literais. O SDK cuida da codificação da URL.
-        val escapedId = folderId.replace("\\", "\\\\").replace("'", "\\'")
-        val query = "'$escapedId' in parents and trashed = false"
+        return readAllPages(parentFilter(folderId) + " and trashed = false", "id,name,mimeType,size,modifiedTime,parents")
+    }
+
+    /**
+     * Lista somente pastas fora da lixeira. [parentIds] limita aos filhos diretos dos pais
+     * indicados, inclusive "root". Null busca o catálogo da conta para montar a árvore em memória.
+     * O catálogo pode incluir pastas compartilhadas fora do Meu Drive. A UI parte da raiz
+     * para exibir apenas os nós alcançáveis. Nenhum conteúdo de arquivo é solicitado.
+     */
+    suspend fun listFolders(parentIds: List<String>? = null): List<DriveFileSummary> {
+        val filter = "mimeType = '$FOLDER_MIME' and trashed = false"
+        val fields = "id,name,mimeType,parents"
+        if (parentIds == null) return readAllPages(filter, fields).filter { it.isFolder }
+        require(parentIds.none { it.isBlank() }) { "Informe os IDs das pastas do Drive." }
+        // Agrupar os pais evita uma requisição por seta. O limite mantém curtas as URLs do SDK.
+        return parentIds.distinct().chunked(20).flatMap { batch ->
+            val parents = batch.joinToString(" or ", transform = ::parentFilter)
+            readAllPages("$filter and ($parents)", fields).filter { it.isFolder }
+        }
+    }
+
+    /** Escapa o literal na sintaxe do Drive. O SDK codifica a URL em outra etapa. */
+    private fun parentFilter(id: String): String {
+        val escaped = id.replace("\\", "\\\\").replace("'", "\\'")
+        return "'$escaped' in parents"
+    }
+
+    /** Reúne a consulta inteira ou propaga a falha, sem apresentar páginas incompletas como definitivas. */
+    private suspend fun readAllPages(query: String, fields: String): List<DriveFileSummary> {
         return buildList {
             val seenTokens = mutableSetOf<String>()
             var pageToken: String? = null
             do {
-                val page = readFilesPage(query, "id,name,mimeType,size,modifiedTime,parents", 1000, pageToken)
+                val page = readFilesPage(query, fields, 1000, pageToken)
                 if (page.incompleteSearch) {
                     throw CredentialException(CredentialFailure.TEMPORARY,
                         "O Drive informou que a busca na pasta ficou incompleta. Tente novamente.")

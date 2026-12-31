@@ -169,9 +169,11 @@ Não existe uma conta ativa exclusiva: o contexto visual de uma conta não limit
 - Botões: remover (✕), sincronizar agora
 - Modal de criação: seletor de pasta na nuvem (navegar estrutura do Drive) + seletor de pasta local (diálogo nativo do SO) + escolha de direção
 
-A #18 entrega o cadastro manual pelo ID da pasta, o nome e o caminho local absoluto.
-A seleção pelo Drive (#19), o diálogo nativo local (#20), a escolha de direção (#21) e
-o motor de sincronização (#23) completam o fluxo em etapas. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
+A #18 entrega o cadastro dos vínculos por conta. Na #19, o seletor em árvore substitui
+a digitação de ID e nome no cadastro e na edição. A raiz aparece primeiro, seguida das
+setas e do carregamento do catálogo em segundo plano. Cada conta tem um cache em memória.
+O diálogo nativo local (#20), a escolha de direção (#21) e o motor de sincronização (#23)
+completam o fluxo em etapas. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
 ### 4.3 Dashboard
 

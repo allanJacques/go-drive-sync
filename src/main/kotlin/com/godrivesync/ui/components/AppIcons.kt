@@ -58,6 +58,14 @@ object AppIcons {
         moveTo(9f, 13f); lineTo(15f, 13f); lineTo(15f, 17f); lineTo(9f, 17f); close()
         moveTo(16f, 7f); lineTo(22f, 7f); lineTo(22f, 11f); lineTo(16f, 11f); close()
     }
+    /** A rotação do Modifier indica se o ramo do seletor está aberto ou fechado. */
+    val Chevron = lineIcon("Abrir ramo") {
+        moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f)
+    }
+    /** Marca a pasta escolhida mesmo quando a diferença de cor do fundo é sutil. */
+    val Check = lineIcon("Selecionado") {
+        moveTo(4f, 12f); lineTo(10f, 18f); lineTo(20f, 6f)
+    }
     val ArrowRight = lineIcon("Avançar") {
         moveTo(4f, 12f); lineTo(20f, 12f)
         moveTo(14f, 6f); lineTo(20f, 12f); lineTo(14f, 18f)

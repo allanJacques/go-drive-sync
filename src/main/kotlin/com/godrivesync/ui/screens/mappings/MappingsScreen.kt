@@ -12,6 +12,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
 import com.godrivesync.ui.components.AppPanel
+import com.godrivesync.ui.components.drive.DriveFolderNode
+import com.godrivesync.ui.components.drive.DriveFolderPicker
+import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
 
 /**
  * Desenha os vínculos da conta indicada pelo cabeçalho do App. A rolagem da lista pertence ao painel pai.
@@ -20,6 +23,7 @@ import com.godrivesync.ui.components.AppPanel
 @Composable
 fun MappingsScreen(
     state: MappingsState,
+    picker: DriveFolderPickerViewModel,
     onReload: () -> Unit,
     onDialog: (MappingDialog?) -> Unit,
     onSave: (MappingFields) -> Unit,
@@ -50,7 +54,7 @@ fun MappingsScreen(
 
     // O diálogo existe enquanto o estado o identifica. Fechar remove também os campos lembrados por remember.
     when (val dialog = state.dialog) {
-        is MappingDialog.Form -> MappingForm(dialog.original, state, { onDialog(null) }, onSave)
+        is MappingDialog.Form -> MappingForm(dialog.original, state, picker, { onDialog(null) }, onSave)
         is MappingDialog.Remove -> AlertDialog(
             onDismissRequest = { onDialog(null) },
             title = { Text("Remover mapeamento?") },
@@ -96,10 +100,14 @@ private fun MappingCard(mapping: FolderMapping, onDialog: (MappingDialog) -> Uni
 
 /** Edita um rascunho em memória. Falhas mantêm os campos preenchidos e Cancelar descarta a edição. */
 @Composable
-private fun MappingForm(original: FolderMapping?, state: MappingsState, onCancel: () -> Unit, onSave: (MappingFields) -> Unit) {
+private fun MappingForm(
+    original: FolderMapping?, state: MappingsState, picker: DriveFolderPickerViewModel,
+    onCancel: () -> Unit, onSave: (MappingFields) -> Unit,
+) {
     // remember conserva o texto entre teclas e trocas de tema. Nenhuma digitação grava no H2.
-    var driveId by remember(original) { mutableStateOf(original?.driveFolderId.orEmpty()) }
-    var name by remember(original) { mutableStateOf(original?.driveFolderName.orEmpty()) }
+    var folder by remember(original) {
+        mutableStateOf(original?.let { DriveFolderNode(it.driveFolderId, it.driveFolderName, null) })
+    }
     var path by remember(original) { mutableStateOf(original?.localFolderPath.orEmpty()) }
     AlertDialog(
         onDismissRequest = onCancel,
@@ -107,19 +115,19 @@ private fun MappingForm(original: FolderMapping?, state: MappingsState, onCancel
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text(if (original == null) "Novo mapeamento" else "Editar mapeamento") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(driveId, { driveId = it }, Modifier.fillMaxWidth(), enabled = !state.busy,
-                    singleLine = true, label = { Text("ID da pasta no Drive") },
-                    supportingText = { Text("Na URL da pasta, copie o trecho depois de /folders/ até o próximo ? ou /.") })
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !state.busy,
-                    singleLine = true, label = { Text("Nome da pasta no Drive") })
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // A confirmação troca ID e nome juntos. O caminho local pertence ao formulário.
+                DriveFolderPicker(picker, folder, enabled = !state.busy) { folder = it }
+                OutlinedTextField(folder?.id.orEmpty(), {}, Modifier.fillMaxWidth(), enabled = false,
+                    singleLine = true, label = { Text("ID da pasta no Drive") })
                 OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth(), enabled = !state.busy,
                     singleLine = true, label = { Text("Caminho absoluto da pasta local") })
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            Button({ onSave(MappingFields(driveId, name, path)) }, enabled = !state.busy) {
+            Button({ folder?.let { onSave(MappingFields(it.id, it.name, path)) } },
+                enabled = !state.busy && folder != null) {
                 Text(if (state.busy) "Salvando…" else "Salvar")
             }
         },

@@ -87,7 +87,10 @@ Na issue #14, o `FileHandler` passa a baixar um arquivo binário por ID e a info
 A #15 acrescenta a consulta dos formatos aceitos pela conta e a exportação de documentos nativos.
 A #16 implementa o upload de um arquivo local para uma pasta do Drive.
 Na #18, a tela Mapeamentos permite criar, editar e remover vínculos da conta escolhida.
-Para cadastrar, informe o ID copiado da URL da pasta no Drive, o nome e o caminho absoluto local.
+Na #19, abra **Escolher pasta** para navegar em **Meu Drive**. Use as setas para expandir
+ou recolher ramos. Expandir seleciona a pasta e a aproxima do topo para mostrar seus
+filhos. Para confirmar, clique em **Selecionar** ou dê um duplo clique no nome ou ícone da pasta. O formulário
+preenche nome e ID automaticamente. Informe o caminho absoluto local e clique em **Salvar**.
 A sincronização manual ficará disponível com o motor da #23. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
 ### Listagem de arquivos e pastas do Drive
