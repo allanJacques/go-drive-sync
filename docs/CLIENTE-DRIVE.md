@@ -80,6 +80,20 @@ existente. A camada de leitura apenas informa as remoções.
 [Guia de mudanças do Drive](https://developers.google.com/workspace/drive/api/guides/manage-changes) ·
 [Esquema e confirmação do token](BANCO-DE-DADOS.md#posição-de-leitura-do-drive)
 
+## Listar pastas para o seletor
+
+`DriveApiClient.listFolders(listOf("root"))` consulta as pastas da raiz. Para identificar
+quais delas têm subpastas, passe a lista de IDs retornados. O cliente agrupa até 20 pais
+por consulta com `or`, remove IDs duplicados e evita a consulta para uma lista vazia.
+`listFolders()` sem argumento solicita o catálogo de pastas acessíveis fora de Drives
+compartilhados. O seletor percorre apenas os ramos ligados à raiz de Meu Drive.
+
+O filtro remoto combina `mimeType = 'application/vnd.google-apps.folder'` e
+`trashed = false`. Os campos de cada item são `id`, `name`, `mimeType` e `parents`.
+O seletor usa os filhos encontrados para decidir onde desenhar a seta.
+`canListChildren` informa apenas a permissão para listar conteúdo.
+O tratamento de paginação e de falhas é o mesmo de `listFiles`.
+
 ## Listar os filhos de uma pasta
 
 `listFiles(folderId)` devolve um `List<DriveFileSummary>` com os filhos imediatos da

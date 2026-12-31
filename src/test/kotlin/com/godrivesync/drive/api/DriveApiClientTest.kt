@@ -270,6 +270,38 @@ class DriveApiClientTest : RepositoryTestSupport() {
         }
     } }
 
+    /** Verifica o filtro de pastas, continuação e lotes sem misturar arquivos, atalhos ou pais repetidos. */
+    @Test
+    fun `seletor consulta pais em lote e percorre o catalogo de pastas`() = withDatabase { database -> runBlocking {
+        DriveServer().use { server ->
+            val accounts = service(AccountRepository(database))
+            val client = client(accounts.authorizeAndSave().id, manager(accounts, server), server)
+            val filter = "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            server.apiBody = { token ->
+                if (token == null) """{"nextPageToken":"fim","files":[]}"""
+                else """{"files":[
+                    {"id":"a","name":"A","parents":["pai"],"mimeType":"application/vnd.google-apps.folder"},
+                    {"id":"b","name":"B","parents":["pai"],"mimeType":"application/vnd.google-apps.shortcut"}]}"""
+            }
+            assertTrue(client.listFolders(emptyList()).isEmpty())
+            assertFailsWith<IllegalArgumentException> { client.listFolders(listOf(" ")) }
+            assertTrue(server.queries.isEmpty())
+            assertEquals(listOf("pai"), client.listFolders(listOf("pai", "outro", "pai")).single().parents)
+            assertEquals(listOf("a"), client.listFolders().map { it.id })
+            assertEquals(listOf(null, "fim", null, "fim"), server.queries.map { it["pageToken"] })
+            assertEquals(List(2) { "$filter and ('pai' in parents or 'outro' in parents)" } + List(2) { filter },
+                server.queries.map { it["q"] })
+            assertTrue(server.queries.all {
+                it["fields"] == "nextPageToken,incompleteSearch,files(id,name,mimeType,parents)" &&
+                    it["includeItemsFromAllDrives"] == "false"
+            })
+            server.apiBody = { """{"files":[]}""" }
+            client.listFolders((1..21).map { "p$it" })
+            assertEquals(6, server.queries.size)
+            assertEquals("$filter and ('p21' in parents)", server.queries.last()["q"])
+        }
+    } }
+
     /** Uma raiz sem filhos conclui na primeira página e o ID em branco é recusado antes de consultar o Drive. */
     @Test
     fun `aceita raiz vazia e rejeita identificador em branco`() = withDatabase { database -> runBlocking {
