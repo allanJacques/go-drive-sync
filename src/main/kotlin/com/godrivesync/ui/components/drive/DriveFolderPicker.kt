@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,6 +14,8 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
@@ -35,7 +36,8 @@ private object FolderPosition : PopupPositionProvider {
 
 /**
  * Campo sem digitação. [value] é a pasta confirmada pelo formulário, com nome salvo como
- * alternativa enquanto o caminho não estiver em memória. Só Selecionar dispara [onConfirm].
+ * alternativa enquanto o caminho não estiver em memória. O botão Selecionar e o duplo
+ * clique confirmam a escolha por [onConfirm] e fecham apenas o seletor.
  */
 @Composable
 fun DriveFolderPicker(
@@ -157,6 +159,15 @@ fun DriveFolderTree(
         request = FolderScroll(folder.id)
     }
 
+    /** O duplo clique pode chegar sem um clique simples prévio. Confirma o ID da própria linha. */
+    fun confirm(id: String) {
+        val latest = model.index
+        if (myDrive.id !in latest.children) return
+        val folder = latest.nodes[id] ?: return
+        model.select(id)
+        onConfirm(folder)
+    }
+
     Column(Modifier.fillMaxSize().padding(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton({ path.getOrNull(path.lastIndex - 1)?.let(::navigate) }, enabled = path.size > 1) {
@@ -191,7 +202,7 @@ fun DriveFolderTree(
                     }, onSelect = {
                         request = null
                         model.select(id)
-                    })
+                    }, onDoubleClick = { confirm(id) })
                 }
                 if (index.children[myDrive.id]?.isEmpty() == true) item {
                     Text("Nenhuma subpasta em Meu Drive.", Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
@@ -209,17 +220,18 @@ fun DriveFolderTree(
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             OutlinedButton(onCancel) { Text("Cancelar") }
-            Button({ current?.let(onConfirm) }, enabled = current != null && myDrive.id in index.children) {
+            Button({ current?.let { confirm(it.id) } }, enabled = current != null && myDrive.id in index.children) {
                 Text("Selecionar")
             }
         }
     }
 }
 
-/** Separa clique na seta e seleção da linha. As folhas reservam o mesmo espaço para alinhar os ícones. */
+/** A seta controla o ramo. Nome e ícone compartilham o clique simples e o duplo clique. */
 @Composable
 private fun FolderLine(
-    row: FolderRow, model: DriveFolderPickerViewModel, onToggle: () -> Unit, onSelect: () -> Unit,
+    row: FolderRow, model: DriveFolderPickerViewModel,
+    onToggle: () -> Unit, onSelect: () -> Unit, onDoubleClick: () -> Unit,
 ) {
     val folder = row.folder
     val selected = folder.id == model.selectedId
@@ -239,7 +251,11 @@ private fun FolderLine(
                     }
                 }
             }
-            Row(Modifier.weight(1f).heightIn(min = 28.dp).selectable(selected, onClick = onSelect),
+            // O Compose distingue os gestos na mesma linha. Mantemos o estado de seleção
+            // acessível aos leitores de tela e deixamos a seta fora dessa área de clique.
+            Row(Modifier.weight(1f).heightIn(min = 28.dp)
+                .semantics { this.selected = selected }
+                .combinedClickable(onClick = onSelect, onDoubleClick = onDoubleClick),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.Folder, null, Modifier.size(18.dp))
                 Text(folder.name, Modifier.weight(1f).padding(horizontal = 5.dp), maxLines = 1,

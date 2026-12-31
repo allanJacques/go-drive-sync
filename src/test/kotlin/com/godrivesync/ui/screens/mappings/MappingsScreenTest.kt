@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.*
 import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
@@ -71,6 +73,20 @@ class MappingsScreenTest {
                 }
                 /** Invoca o mesmo callback semântico que o botão oferece à acessibilidade. */
                 fun click(label: String) { node(label).config[SemanticsActions.OnClick].action!!.invoke() }
+                /** Simula os eventos de mouse no ícone ou no texto, sem chamar o callback diretamente. */
+                fun doubleClick(label: String, onIcon: Boolean) {
+                    val bounds = node(label).boundsInWindow
+                    // Nesta cena de densidade 1, o ícone ocupa os primeiros 18 px da linha selecionável.
+                    val position = bounds.center.copy(x = bounds.left + if (onIcon) 9f else 40f)
+                    repeat(2) {
+                        scene.sendPointerEvent(PointerEventType.Press, position, timeMillis = frame / 1_000_000,
+                            button = PointerButton.Primary)
+                        scene.sendPointerEvent(PointerEventType.Release, position, timeMillis = frame / 1_000_000 + 20,
+                            button = PointerButton.Primary)
+                        frame += 100_000_000L
+                        scene.render(frame).close()
+                    }
+                }
                 try {
                     node("Carregando mapeamentos…")
                     state.value = MappingsState(error = "Erro de leitura")
@@ -85,7 +101,11 @@ class MappingsScreenTest {
                     click("Escolher pasta")
                     assertTrue(node("Selecionar").config.contains(SemanticsProperties.Disabled))
                     click("Expandir Projetos")
+                    assertEquals("proj", picker.selectedId)
+                    assertTrue(node("Projetos").config[SemanticsProperties.Selected])
+                    assertFalse(node("Selecionar").config.contains(SemanticsProperties.Disabled))
                     click("Relatórios")
+                    assertEquals("final", picker.selectedId)
                     assertTrue(node("Selecionar").boundsInRoot.height > 0f)
                     // Evidência visual local, como no teste de login. O diretório build é ignorado pelo Git.
                     val directory = File("build/mappings-ui").apply { mkdirs() }
@@ -124,8 +144,16 @@ class MappingsScreenTest {
                     click("Salvar")
                     assertEquals(MappingFields("pasta", "Fotos", second.localFolderPath), saved)
                     click("Fotos")
-                    click("Relatórios")
-                    click("Selecionar")
+                    doubleClick("Projetos", onIcon = true)
+                    node("Meu Drive / Projetos")
+                    assertNull(picker.selectedId)
+                    assertEquals(MappingDialog.Form(second), state.value.dialog)
+                    click("Meu Drive / Projetos")
+                    doubleClick("Relatórios", onIcon = false)
+                    node("Meu Drive / Projetos / Relatórios")
+                    assertNull(picker.selectedId)
+                    assertEquals(MappingDialog.Form(second), state.value.dialog)
+                    assertEquals(MappingFields("pasta", "Fotos", second.localFolderPath), saved)
                     click("Salvar")
                     assertEquals(MappingFields("final", "Relatórios", second.localFolderPath), saved)
                     click("Meu Drive / Projetos / Relatórios")

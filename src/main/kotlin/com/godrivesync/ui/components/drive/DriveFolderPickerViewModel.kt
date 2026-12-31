@@ -141,17 +141,18 @@ class DriveFolderPickerViewModel(
         }
     }
 
-    /** Seleciona pelo nome clicado, sem alterar as expansões e sem gravar no banco. */
+    /** Atualiza a escolha provisória pelo ID, sem alterar as expansões nem gravar no banco. */
     fun select(id: String) {
         if (id in index.nodes) selectedId = id
     }
 
-    /** Abre ou fecha somente este nó. Ao abrir, antecipa as setas dos filhos ainda desconhecidos. */
+    /** Expandir seleciona a pasta e antecipa as setas dos filhos. Recolher conserva a escolha atual. */
     fun toggle(id: String) {
         val children = index.children[id]?.takeIf { it.isNotEmpty() } ?: return
         if (id in expanded) {
             expanded = expanded - id
         } else {
+            select(id)
             expanded = expanded + id
             val missing = children.map { it.id }.filter { it !in index.children && it !in pending }
             if (missing.isNotEmpty()) request(missing)

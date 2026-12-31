@@ -5,9 +5,9 @@ Em **Contas**, clique em **Ver mapeamentos** na conta proprietária da pasta. Co
 ## Cadastrar uma pasta
 
 1. Clique em **+ Novo mapeamento** e abra **Escolher pasta**.
-2. Clique na seta à esquerda do ícone de pasta para expandir ou recolher uma pasta. O indicador circular significa que a consulta ainda está em andamento. Só há seta quando existem subpastas.
-3. Clique no **nome** da pasta para selecioná-la. A marca de seleção e o caminho no topo indicam o destino. Clique em um trecho do caminho ou use **Voltar à pasta pai** para selecionar um nível anterior. Você também pode escolher **Meu Drive** ou uma pasta vazia.
-4. Clique em **Selecionar**. O formulário recebe o nome e o ID juntos. O ID fica desabilitado. **Cancelar**, **Esc** e o clique fora da lista preservam a escolha anterior.
+2. Clique na seta à esquerda do ícone para expandir e selecionar a pasta. Recolher um ramo preserva a seleção atual. O indicador circular significa que a consulta ainda está em andamento. Só há seta quando existem subpastas.
+3. Para selecionar uma pasta sem expandi-la, clique uma vez no **nome ou ícone**. A marca de seleção e o caminho no topo indicam a escolha. Clique em um trecho do caminho ou use **Voltar à pasta pai** para selecionar um nível anterior. Você também pode escolher **Meu Drive** ou uma pasta vazia.
+4. Clique em **Selecionar** ou dê um **duplo clique no nome ou ícone** da pasta desejada. O seletor fecha e o formulário recebe o nome e o ID juntos. O ID fica desabilitado. **Cancelar**, **Esc** e o clique fora da lista preservam a escolha anterior.
 5. Informe o caminho absoluto da pasta no computador, por exemplo `/home/usuario/Projetos` no Linux ou `C:\Users\Usuario\Projetos` no Windows. Clique em **Salvar**.
 
 O seletor acompanha a altura da janela, com 12 dp de margem acima e abaixo. O caminho e os botões ficam fixos enquanto a árvore rola. Ao expandir um ramo, a pasta sobe até o topo ou até a lista chegar ao fim. Selecionar pelo nome, recolher um ramo ou receber novos dados mantém a posição sempre que o espaço permite.
