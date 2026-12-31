@@ -33,12 +33,12 @@ data class MappingsState(
     val error: String? = null,
 )
 
-/** Campos manuais do formulário. O caminho segue as regras do sistema operacional em execução. */
+/** Pasta confirmada no seletor e caminho local informado no formulário. O caminho segue as regras do sistema operacional em execução. */
 data class MappingFields(val driveId: String, val name: String, val path: String) {
     /** Devolve a orientação do primeiro campo inválido ou null quando o cadastro pode ser salvo. */
     fun validationError(): String? {
-        if (!FOLDER_ID.matches(driveId.trim())) return "Copie o ID da pasta que aparece depois de /folders/ na URL."
-        if (name.isBlank() || name.trim().length > 255) return "Informe o nome da pasta no Drive (até 255 caracteres)."
+        if (!FOLDER_ID.matches(driveId.trim())) return "Selecione uma pasta válida no Drive."
+        if (name.isBlank() || name.length > 255) return "Selecione uma pasta com nome de 1 a 255 caracteres."
         val absolute = try {
             Path.of(path).isAbsolute
         } catch (_: InvalidPathException) {
@@ -105,7 +105,7 @@ class MappingsViewModel(
         runOperation("Não foi possível salvar o mapeamento. Tente novamente.") {
             val id = form.original?.id
             val driveId = fields.driveId.trim()
-            val name = fields.name.trim()
+            val name = fields.name
             val updated = if (id == null) {
                 items + repository.save(FolderMapping(accountId, driveId, name, fields.path))
             } else {

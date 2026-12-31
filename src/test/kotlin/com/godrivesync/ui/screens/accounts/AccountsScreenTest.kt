@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.godrivesync.data.db.repositories.MappingRepository
 import com.godrivesync.data.db.repositories.RepositoryTestSupport
+import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
+import com.godrivesync.ui.components.drive.DriveFolderTreeCache
 import com.godrivesync.ui.screens.mappings.MappingsViewModel
 import com.godrivesync.App
 import com.godrivesync.drive.auth.GoogleAccountProfile
@@ -141,7 +143,8 @@ class AccountsScreenTest : RepositoryTestSupport() {
             val login = LoginViewModel(backend, scope)
             val management = AccountsViewModel(login, backend, scope)
             val mappings = MappingsViewModel(MappingRepository(database), scope, Dispatchers.Unconfined)
-            val scene = ImageComposeScene(900, 640) { App(AppStyle.entries.first(), {}, login, management, mappings) }
+            val folders = DriveFolderTreeCache { DriveFolderPickerViewModel(scope) { emptyList() } }
+            val scene = ImageComposeScene(900, 640) { App(AppStyle.entries.first(), {}, login, management, mappings, folders) }
             /** Avança efeitos de navegação e devolve os nós atuais para inspeção semântica. */
             fun nodes(): List<SemanticsNode> {
                 repeat(4) { frame += 100_000_000L; scene.render(frame).close() }

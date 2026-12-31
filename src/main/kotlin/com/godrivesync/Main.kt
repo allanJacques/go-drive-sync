@@ -17,6 +17,9 @@ import com.godrivesync.data.preferences.AppearancePreferences
 import com.godrivesync.drive.auth.AccountAuthorizationService
 import com.godrivesync.drive.auth.AccountCredentialManager
 import com.godrivesync.drive.auth.GoogleAccountProfileClient
+import com.godrivesync.drive.api.DriveApiClient
+import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
+import com.godrivesync.ui.components.drive.DriveFolderTreeCache
 import com.godrivesync.ui.screens.accounts.AccountManagementService
 import com.godrivesync.ui.screens.accounts.AccountsViewModel
 import com.godrivesync.ui.screens.login.LoginAccountService
@@ -56,6 +59,13 @@ fun main() {
         val uiScope = rememberCoroutineScope()
         val login = remember { LoginViewModel(loginAccounts, uiScope) }
         val mappings = remember { MappingsViewModel(mappingRepository, uiScope) }
+        // O cache acompanha a janela. Cada cliente usa a mesma renovação de credenciais do login.
+        val folders = remember {
+            DriveFolderTreeCache { account ->
+                val client = DriveApiClient.fromSavedAccount(account, credentials)
+                DriveFolderPickerViewModel(uiScope, list = client::listFolders)
+            }
+        }
         val accounts = remember { AccountsViewModel(login, AccountManagementService(accountRepository), uiScope) }
         DisposableEffect(login, accounts) { onDispose { accounts.close(); login.close() } }
         // remember preserva o resultado entre recomposições: decodificamos o PNG uma vez.
@@ -98,7 +108,7 @@ fun main() {
             // Esta propriedade pertence à janela AWT subjacente, não ao layout Compose.
             LaunchedEffect(Unit) { window.minimumSize = Dimension(900, 640) }
             // O estado fica no pai; as funções passadas abaixo são callbacks dos filhos.
-            App(style, { style = it }, login, accounts, mappings, icon, themeSaveFailed, { saveRevision++ })
+            App(style, { style = it }, login, accounts, mappings, folders, icon, themeSaveFailed, { saveRevision++ })
         }
     }
 }

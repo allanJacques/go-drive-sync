@@ -6,14 +6,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.*
 import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
+import com.godrivesync.drive.api.DriveFileSummary
+import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
 import com.godrivesync.ui.theme.AppStyle
 import com.godrivesync.ui.theme.GoDriveSyncTheme
-import org.junit.Test
+import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.*
+import kotlinx.coroutines.*
+import org.junit.Test
 
 /** Exercita botões e diálogos pelo Compose raster nos sete temas e nos dois tamanhos de painel do App. */
 class MappingsScreenTest {
@@ -28,14 +35,28 @@ class MappingsScreenTest {
                 var sync: Pair<Int, Int>? = null
                 val available = mutableStateOf(false)
                 var retries = 0
-                var saves = 0
+                var saved: MappingFields? = null
                 var removals = 0
                 val ready = MappingsState(5, listOf(first, second))
+                val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+                val projects = DriveFileSummary("proj", "Projetos", "application/vnd.google-apps.folder", parents = listOf("raiz"))
+                val leaf = projects.copy(id = "final", name = "Relatórios", parents = listOf("proj"))
+                var fail = false
+                var empty = false
+                val picker = DriveFolderPickerViewModel(scope, Dispatchers.Unconfined) { parents ->
+                    if (fail) error("Falha simulada")
+                    if (empty) return@DriveFolderPickerViewModel emptyList()
+                    when (parents) {
+                        listOf("root") -> listOf(projects)
+                        listOf("proj") -> listOf(leaf)
+                        else -> listOf(projects, leaf)
+                    }
+                }
                 val scene = ImageComposeScene(width, height) {
                     GoDriveSyncTheme(style) {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                            MappingsScreen(state.value, { retries++ }, { state.value = state.value.copy(dialog = it) },
-                                { saves++ }, { removals++ }, if (available.value) { account, id -> sync = account to id } else null)
+                            MappingsScreen(state.value, picker, { retries++ }, { state.value = state.value.copy(dialog = it) },
+                                { saved = it }, { removals++ }, if (available.value) { account, id -> sync = account to id } else null)
                         }
                     }
                 }
@@ -44,7 +65,8 @@ class MappingsScreenTest {
                 fun node(label: String): SemanticsNode {
                     repeat(3) { frame += 100_000_000L; scene.render(frame).close() }
                     return scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.last {
-                        it.config.getOrNull(SemanticsProperties.Text)?.any { value -> value.text == label } == true
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { value -> value.text == label } == true ||
+                            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
                     }
                 }
                 /** Invoca o mesmo callback semântico que o botão oferece à acessibilidade. */
@@ -59,6 +81,32 @@ class MappingsScreenTest {
                     click("+ Novo mapeamento")
                     node("Novo mapeamento")
                     assertTrue(node("Salvar").boundsInRoot.height > 0f)
+                    assertTrue(node("Salvar").config.contains(SemanticsProperties.Disabled))
+                    click("Escolher pasta")
+                    assertTrue(node("Selecionar").config.contains(SemanticsProperties.Disabled))
+                    click("Expandir Projetos")
+                    click("Relatórios")
+                    assertTrue(node("Selecionar").boundsInRoot.height > 0f)
+                    // Evidência visual local, como no teste de login. O diretório build é ignorado pelo Git.
+                    val directory = File("build/mappings-ui").apply { mkdirs() }
+                    scene.render(frame).use { image ->
+                        image.encodeToData()!!.use { File(directory, "${style.id}-$width.png").writeBytes(it.bytes) }
+                    }
+                    assertTrue(scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.none {
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Expandir Relatórios") == true
+                    })
+                    click("Voltar à pasta pai")
+                    assertEquals("proj", picker.selectedId)
+                    click("Relatórios")
+                    click("Selecionar")
+                    node("Meu Drive / Projetos / Relatórios")
+                    assertFalse(node("Salvar").config.contains(SemanticsProperties.Disabled))
+                    assertTrue(scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.any {
+                        it.config.getOrNull(SemanticsProperties.EditableText)?.text == "final" &&
+                            it.config.contains(SemanticsProperties.Disabled)
+                    })
+                    click("Salvar")
+                    assertEquals(MappingFields("final", "Relatórios", ""), saved)
                     click("Cancelar")
                     assertNull(state.value.dialog)
                     state.value = ready
@@ -70,8 +118,30 @@ class MappingsScreenTest {
                     assertEquals(5 to 13, sync)
                     click("Editar")
                     assertEquals(MappingDialog.Form(second), state.value.dialog)
+                    click("Fotos")
+                    click("Relatórios")
+                    click("Cancelar")
                     click("Salvar")
-                    assertEquals(1, saves)
+                    assertEquals(MappingFields("pasta", "Fotos", second.localFolderPath), saved)
+                    click("Fotos")
+                    click("Relatórios")
+                    click("Selecionar")
+                    click("Salvar")
+                    assertEquals(MappingFields("final", "Relatórios", second.localFolderPath), saved)
+                    click("Meu Drive / Projetos / Relatórios")
+                    fail = true
+                    click("Atualizar pastas")
+                    node("Não foi possível carregar todas as pastas.")
+                    fail = false
+                    empty = true
+                    click("Tentar novamente")
+                    node("Nenhuma subpasta em Meu Drive.")
+                    click("Meu Drive")
+                    node("Selecionar")
+                    pressEscape(scene)
+                    node("Relatórios")
+                    assertNull(picker.selectedId)
+                    assertEquals(MappingDialog.Form(second), state.value.dialog)
                     click("Cancelar")
                     click("✕ Remover")
                     assertEquals(MappingDialog.Remove(second), state.value.dialog)
@@ -81,9 +151,17 @@ class MappingsScreenTest {
                     assertEquals(1, removals)
                 } finally {
                     scene.close()
+                    scope.cancel()
                 }
             }
         }
+    }
+
+    /** Restringe a fábrica interna de eventos sintéticos do Compose ao teste de teclado sem janela. */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun pressEscape(scene: ImageComposeScene) {
+        scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+        scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
     }
 
     /** Percorre a árvore de semântica incluindo os descendentes de cada raiz de diálogo. */

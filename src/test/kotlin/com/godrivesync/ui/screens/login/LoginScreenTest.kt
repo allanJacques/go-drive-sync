@@ -8,6 +8,8 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
+import com.godrivesync.ui.components.drive.DriveFolderTreeCache
 import com.godrivesync.ui.screens.accounts.AccountManagement
 import com.godrivesync.ui.screens.accounts.AccountsViewModel
 import com.godrivesync.data.db.repositories.MappingRepository
@@ -122,7 +124,8 @@ class LoginScreenTest : RepositoryTestSupport() {
                 }
                 val accountsVm = AccountsViewModel(vm, management, scope)
                 val mappings = MappingsViewModel(MappingRepository(database), scope, Dispatchers.Unconfined)
-                val scene = ImageComposeScene(width, height) { App(style, {}, vm, accountsVm, mappings) }
+                val folders = DriveFolderTreeCache { DriveFolderPickerViewModel(scope) { emptyList() } }
+                val scene = ImageComposeScene(width, height) { App(style, {}, vm, accountsVm, mappings, folders) }
                 try {
                     repeat(4) { nextFrame(scene).close() }
                     save(scene, "app-${style.id}-$width-dashboard")

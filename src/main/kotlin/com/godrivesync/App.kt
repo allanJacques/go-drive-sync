@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.godrivesync.ui.components.drive.DriveFolderTreeCache
 import com.godrivesync.ui.components.AppPanel
 import com.godrivesync.ui.components.Sidebar
 import com.godrivesync.ui.components.AppIcons
@@ -68,6 +69,7 @@ import com.godrivesync.ui.theme.LocalAppPalette
  * @param login dono do estado de todas as contas; seleção de mapeamentos é somente contexto visual.
  * @param accounts coordena confirmação de saída e preferência sobre a mesma lista do login.
  * @param mappings coordena consultas e alterações dos vínculos no H2.
+ * @param folders mantém a árvore separada por conta durante a sessão.
  * @param icon imagem já carregada; null simplesmente omite a marca do cabeçalho.
  * @param themeSaveFailed informa que a aplicação visual ocorreu, mas a gravação falhou.
  * @param onRetryThemeSave solicita nova tentativa de persistência ao pai.
@@ -79,6 +81,7 @@ fun App(
     login: LoginViewModel,
     accounts: AccountsViewModel,
     mappings: MappingsViewModel,
+    folders: DriveFolderTreeCache,
     icon: Painter? = null,
     themeSaveFailed: Boolean = false,
     onRetryThemeSave: () -> Unit = {},
@@ -101,6 +104,7 @@ fun App(
     // O contexto escolhido explicitamente prevalece; ao iniciar ou remover essa conta,
     // usamos a preferência visual, com primeira conta como fallback determinístico.
     LaunchedEffect(loginState.accounts) {
+        folders.retainAccounts(loginState.accounts.map { it.account.id }.toSet())
         if (loginState.accounts.none { it.account.id == mappingAccountId }) {
             mappingAccountId = (loginState.accounts.find { it.account.isDefault }
                 ?: loginState.accounts.firstOrNull())?.account?.id
@@ -178,7 +182,8 @@ fun App(
                                             Text("Mapeamentos de ${account.email}", style = MaterialTheme.typography.titleMedium,
                                                 modifier = Modifier.padding(bottom = 12.dp))
                                             val state = mappings.state.takeIf { it.accountId == account.id } ?: MappingsState()
-                                            MappingsScreen(state, { mappings.open(account.id) }, mappings::show,
+                                            MappingsScreen(state, remember(account.id) { folders.forAccount(account) },
+                                                { mappings.open(account.id) }, mappings::show,
                                                 mappings::save, mappings::confirmRemoval)
                                         }
                                     } else {
