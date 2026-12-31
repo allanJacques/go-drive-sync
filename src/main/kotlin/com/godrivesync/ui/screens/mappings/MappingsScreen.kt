@@ -115,7 +115,7 @@ private fun MappingForm(
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text(if (original == null) "Novo mapeamento" else "Editar mapeamento") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // A confirmação troca ID e nome juntos. O caminho local pertence ao formulário.
                 DriveFolderPicker(picker, folder, enabled = !state.busy) { folder = it }
                 OutlinedTextField(folder?.id.orEmpty(), {}, Modifier.fillMaxWidth(), enabled = false,

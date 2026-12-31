@@ -10,6 +10,10 @@ Em **Contas**, clique em **Ver mapeamentos** na conta proprietária da pasta. Co
 4. Clique em **Selecionar**. O formulário recebe o nome e o ID juntos. O ID fica desabilitado. **Cancelar**, **Esc** e o clique fora da lista preservam a escolha anterior.
 5. Informe o caminho absoluto da pasta no computador, por exemplo `/home/usuario/Projetos` no Linux ou `C:\Users\Usuario\Projetos` no Windows. Clique em **Salvar**.
 
+O seletor acompanha a altura da janela, com 12 dp de margem acima e abaixo. O caminho e os botões ficam fixos enquanto a árvore rola. Ao expandir um ramo, a pasta sobe até o topo ou até a lista chegar ao fim. Selecionar pelo nome, recolher um ramo ou receber novos dados mantém a posição sempre que o espaço permite.
+
+Na edição, o seletor tenta mostrar a pasta salva uma vez por abertura. Se você já rolou para outro trecho enquanto o Drive respondia, a lista mantém seu ponto de leitura.
+
 O seletor mostra a árvore de **Meu Drive** da conta escolhida. Arquivos, atalhos, itens da lixeira e Drives compartilhados ficam de fora. O botão **Atualizar pastas** refaz a leitura após mudanças no Drive. Se a leitura falhar, use **Tentar novamente**. Se o acesso tiver expirado e exigir nova autorização, reconecte a conta em **Contas**.
 
 Somente **Salvar** grava o vínculo no H2. A validação local confere os limites do ID e do nome e o formato do caminho absoluto. A pasta local continua com preenchimento manual até a #20.

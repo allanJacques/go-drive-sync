@@ -12,8 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
@@ -23,14 +22,14 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.godrivesync.ui.components.AppIcons
 
-/** Ancora a lista sob o campo e a desloca para dentro da janela quando faltar espaço. */
+/** Alinha a lista ao campo na horizontal e divide a folga vertical entre as duas bordas da janela. */
 private object FolderPosition : PopupPositionProvider {
     /** Todas as dimensões recebidas pelo posicionador já estão em pixels da janela. */
     override fun calculatePosition(
         anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
     ) = IntOffset(
         anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-        anchorBounds.bottom.coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+        ((windowSize.height - popupContentSize.height) / 2).coerceAtLeast(0),
     )
 }
 
@@ -47,15 +46,10 @@ fun DriveFolderPicker(
 ) {
     var open by remember(model) { mutableStateOf(false) }
     var width by remember { mutableIntStateOf(0) }
-    var bottom by remember { mutableIntStateOf(0) }
-    val windowHeight = LocalWindowInfo.current.containerSize.height
     val path = model.index.path(value?.id).joinToString(" / ") { it.name }
     Text("Pasta no Google Drive", style = MaterialTheme.typography.labelLarge)
     // Box é a âncora do popup. Medimos o campo para manter as bordas alinhadas em qualquer escala.
-    Box(Modifier.fillMaxWidth().onGloballyPositioned {
-        width = it.size.width
-        bottom = it.boundsInWindow().bottom.toInt()
-    }) {
+    Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width }) {
         OutlinedButton(
             onClick = { open = true }, enabled = enabled, shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -74,8 +68,10 @@ fun DriveFolderPicker(
                 model.open(value?.id)
                 onDispose { model.close() }
             }
-            // Em janelas compactas reduzimos a lista antes de deslocar o popup sobre a âncora.
-            val height = with(LocalDensity.current) { ((windowHeight - bottom).toDp() - 8.dp).coerceIn(242.dp, 352.dp) }
+            // A janela fornece pixels observáveis. Ao redimensionar, a recomposição recalcula
+            // a altura em dp e mantém 12 dp de margem acima e abaixo, inclusive sobre o formulário.
+            val windowHeight = LocalWindowInfo.current.containerSize.height
+            val height = with(LocalDensity.current) { (windowHeight.toDp() - 24.dp).coerceAtLeast(0.dp) }
             Popup(popupPositionProvider = FolderPosition, onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
                 onPreviewKeyEvent = { event ->
@@ -88,7 +84,7 @@ fun DriveFolderPicker(
                 Surface(Modifier.width(with(LocalDensity.current) { width.toDp() }).height(height),
                     shape = MaterialTheme.shapes.medium, shadowElevation = 8.dp,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    DriveFolderTree(model, onCancel = { open = false }, onConfirm = {
+                    DriveFolderTree(model, initialId = value?.id, onCancel = { open = false }, onConfirm = {
                         onConfirm(it)
                         open = false
                     })
@@ -113,25 +109,57 @@ private fun FolderIndex.visibleRows(expanded: Set<String>): List<FolderRow> = bu
     }
 }
 
-/** Árvore reutilizável com navegação pelo caminho, lista rolável e confirmação explícita. */
+/** Uma intenção de rolagem por abertura ou clique. O ID continua estável quando entram novas linhas. */
+private class FolderScroll(val id: String, val initial: Boolean = false)
+
+/**
+ * Árvore com cabeçalho e rodapé fixos. [initialId] localiza uma vez a pasta salva na edição.
+ * [onCancel] descarta a escolha e [onConfirm] entrega a pasta selecionada ao formulário.
+ */
 @Composable
-fun DriveFolderTree(model: DriveFolderPickerViewModel, onCancel: () -> Unit, onConfirm: (DriveFolderNode) -> Unit) {
+fun DriveFolderTree(
+    model: DriveFolderPickerViewModel,
+    initialId: String?,
+    onCancel: () -> Unit,
+    onConfirm: (DriveFolderNode) -> Unit,
+) {
     val index = model.index
     val path = index.path(model.selectedId)
     val current = path.lastOrNull()
     // A lista de linhas só muda quando chegam dados ou uma seta abre/fecha um ramo.
     val rows = remember(index, model.expanded) { index.visibleRows(model.expanded) }
     val scroll = rememberLazyListState()
-    val selectedRow = rows.indexOfFirst { it.folder.id == model.selectedId }
-    // Na edição a seleção pode aparecer apenas ao final da consulta em segundo plano.
-    LaunchedEffect(model.selectedId, selectedRow) {
-        if (selectedRow >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == selectedRow }) {
-            scroll.scrollToItem(selectedRow)
+    var request by remember(model) { mutableStateOf(initialId?.let { FolderScroll(it, initial = true) }) }
+    // O catálogo pode deslocar a seleção para outro índice. Só uma intenção pendente
+    // autoriza rolar. A animação do LazyColumn cede à roda do mouse e ao arraste manual.
+    val target = request
+    if (target != null) {
+        val position = rows.indexOfFirst { it.folder.id == target.id }
+        LaunchedEffect(target, position >= 0) {
+            if (position < 0) return@LaunchedEffect
+            try {
+                if (!target.initial) {
+                    scroll.animateScrollToItem(position)
+                } else if (!scroll.isScrollInProgress && !scroll.canScrollBackward &&
+                    scroll.layoutInfo.visibleItemsInfo.none { it.index == position }) {
+                    // Se o usuário já saiu do início enquanto o Drive respondia, respeitamos a leitura.
+                    scroll.scrollToItem(position)
+                }
+            } finally {
+                if (request === target) request = null
+            }
         }
     }
-    Column(Modifier.fillMaxSize().padding(10.dp)) {
+
+    /** Navegar pelo caminho é uma ação explícita, inclusive quando o ancestral saiu de vista. */
+    fun navigate(folder: DriveFolderNode) {
+        model.select(folder.id)
+        request = FolderScroll(folder.id)
+    }
+
+    Column(Modifier.fillMaxSize().padding(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ path.dropLast(1).lastOrNull()?.let { model.select(it.id) } }, enabled = path.size > 1) {
+            IconButton({ path.getOrNull(path.lastIndex - 1)?.let(::navigate) }, enabled = path.size > 1) {
                 Icon(AppIcons.ArrowRight, "Voltar à pasta pai", Modifier.rotate(180f).size(18.dp))
             }
             // O caminho fica rolável para acomodar nomes extensos e árvores profundas.
@@ -141,19 +169,30 @@ fun DriveFolderTree(model: DriveFolderPickerViewModel, onCancel: () -> Unit, onC
                 if (path.isEmpty()) Text("Escolha uma pasta", style = MaterialTheme.typography.labelLarge)
                 path.forEachIndexed { position, folder ->
                     if (position > 0) Icon(AppIcons.Chevron, null, Modifier.size(14.dp))
-                    Text(folder.name, Modifier.clickable { model.select(folder.id) }.padding(5.dp),
+                    Text(folder.name, Modifier.clickable { navigate(folder) }.padding(5.dp),
                         style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
             IconButton(model::refresh) { Icon(AppIcons.Sync, "Atualizar pastas", Modifier.size(19.dp)) }
         }
+        // Mantemos a mesma altura ao terminar a consulta para não deslocar as linhas já visíveis.
         if (!index.complete && model.error == null) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-        else HorizontalDivider()
+        else HorizontalDivider(thickness = 2.dp)
         // Como num JScrollPane, a barra compartilha a posição da lista. LazyColumn compõe
         // as linhas à medida que entram na área disponível entre o cabeçalho e os botões.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = scroll) {
-                items(rows, key = { it.folder.id }) { row -> FolderLine(row, model) }
+                items(rows, key = { it.folder.id }) { row ->
+                    val id = row.folder.id
+                    FolderLine(row, model, onToggle = {
+                        model.toggle(id)
+                        // Recolher mantém a posição. Expandir coloca o pai no topo até o limite da lista.
+                        request = if (id in model.expanded) FolderScroll(id) else null
+                    }, onSelect = {
+                        request = null
+                        model.select(id)
+                    })
+                }
                 if (index.children[myDrive.id]?.isEmpty() == true) item {
                     Text("Nenhuma subpasta em Meu Drive.", Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
                 }
@@ -179,29 +218,31 @@ fun DriveFolderTree(model: DriveFolderPickerViewModel, onCancel: () -> Unit, onC
 
 /** Separa clique na seta e seleção da linha. As folhas reservam o mesmo espaço para alinhar os ícones. */
 @Composable
-private fun FolderLine(row: FolderRow, model: DriveFolderPickerViewModel) {
+private fun FolderLine(
+    row: FolderRow, model: DriveFolderPickerViewModel, onToggle: () -> Unit, onSelect: () -> Unit,
+) {
     val folder = row.folder
     val selected = folder.id == model.selectedId
     val expanded = folder.id in model.expanded
     val children = model.index.children[folder.id]
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.small, color = if (selected) colors.secondaryContainer else colors.surface) {
-        Row(Modifier.fillMaxWidth().padding(start = (row.depth.coerceAtMost(10) * 16).dp),
+        Row(Modifier.fillMaxWidth().padding(start = (row.depth.coerceAtMost(10) * 12).dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                 if (children == null && model.error == null) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 } else if (!children.isNullOrEmpty()) {
-                    IconButton({ model.toggle(folder.id) }) {
+                    IconButton(onToggle) {
                         val action = if (expanded) "Recolher" else "Expandir"
                         Icon(AppIcons.Chevron, "$action ${folder.name}", Modifier.size(17.dp).rotate(if (expanded) 90f else 0f))
                     }
                 }
             }
-            Row(Modifier.weight(1f).heightIn(min = 36.dp).selectable(selected) { model.select(folder.id) },
+            Row(Modifier.weight(1f).heightIn(min = 28.dp).selectable(selected, onClick = onSelect),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.Folder, null, Modifier.size(18.dp))
-                Text(folder.name, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
+                Text(folder.name, Modifier.weight(1f).padding(horizontal = 5.dp), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 if (selected) Icon(AppIcons.Check, null, Modifier.padding(end = 10.dp).size(17.dp))
             }

@@ -88,7 +88,8 @@ A #15 acrescenta a consulta dos formatos aceitos pela conta e a exportação de 
 A #16 implementa o upload de um arquivo local para uma pasta do Drive.
 Na #18, a tela Mapeamentos permite criar, editar e remover vínculos da conta escolhida.
 Na #19, abra **Escolher pasta** para navegar em **Meu Drive**. Use as setas para expandir
-ou recolher ramos, clique no nome da pasta e confirme em **Selecionar**. O formulário
+ou recolher ramos. Ao expandir, a lista aproxima a pasta do topo para mostrar seus
+filhos. Clique no nome da pasta e confirme em **Selecionar**. O formulário
 preenche nome e ID automaticamente. Informe o caminho absoluto local e clique em **Salvar**.
 A sincronização manual ficará disponível com o motor da #23. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
