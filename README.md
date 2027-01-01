@@ -90,7 +90,9 @@ Na #18, a tela Mapeamentos permite criar, editar e remover vínculos da conta es
 Na #19, abra **Escolher pasta** para navegar em **Meu Drive**. Use as setas para expandir
 ou recolher ramos. Expandir seleciona a pasta e a aproxima do topo para mostrar seus
 filhos. Para confirmar, clique em **Selecionar** ou dê um duplo clique no nome ou ícone da pasta. O formulário
-preenche nome e ID automaticamente. Informe o caminho absoluto local e clique em **Salvar**.
+preenche nome e ID automaticamente. Na #20, **Escolher pasta local** abre o diálogo nativo do
+sistema operacional e preenche o caminho absoluto; o campo continua aceitando digitação manual,
+e cancelar preserva o valor atual. Clique em **Salvar**.
 A sincronização manual ficará disponível com o motor da #23. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
 ### Listagem de arquivos e pastas do Drive
