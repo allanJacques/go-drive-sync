@@ -8,7 +8,8 @@ Em **Contas**, clique em **Ver mapeamentos** na conta proprietária da pasta. Co
 2. Clique na seta à esquerda do ícone para expandir e selecionar a pasta. Recolher um ramo preserva a seleção atual. O indicador circular significa que a consulta ainda está em andamento. Só há seta quando existem subpastas.
 3. Para selecionar uma pasta sem expandi-la, clique uma vez no **nome ou ícone**. A marca de seleção e o caminho no topo indicam a escolha. Clique em um trecho do caminho ou use **Voltar à pasta pai** para selecionar um nível anterior. Você também pode escolher **Meu Drive** ou uma pasta vazia.
 4. Clique em **Selecionar** ou dê um **duplo clique no nome ou ícone** da pasta desejada. O seletor fecha e o formulário recebe o nome e o ID juntos. O ID fica desabilitado. **Cancelar**, **Esc** e o clique fora da lista preservam a escolha anterior.
-5. Informe o caminho absoluto da pasta no computador, por exemplo `/home/usuario/Projetos` no Linux ou `C:\Users\Usuario\Projetos` no Windows, ou clique em **Escolher pasta local** para abrir o diálogo nativo do sistema operacional. O diálogo mostra somente pastas (`JFileChooser` com `DIRECTORIES_ONLY`) e começa no diretório atual quando ele já existe. **Cancelar** ou fechar o diálogo mantém o caminho que estava no campo; a pasta pode ser criada pelo botão nativo **Nova pasta**. A digitação manual continua disponível. Clique em **Salvar**.
+5. Informe o caminho absoluto da pasta no computador, por exemplo `/home/usuario/Projetos` no Linux ou `C:\Users\Usuario\Projetos` no Windows, ou clique em **Escolher pasta local** para abrir o diálogo nativo do sistema operacional. O diálogo mostra somente pastas (`JFileChooser` com `DIRECTORIES_ONLY`) e começa no diretório atual quando ele já existe. **Cancelar** ou fechar o diálogo mantém o caminho que estava no campo. Você pode criar uma pasta pelo botão nativo **Nova pasta**. A digitação manual continua disponível.
+6. Em **Direção de sincronização**, clique no círculo ou no texto da opção desejada. Em janelas menores, role o formulário para ver as duas opções. Clique em **Salvar** e confira a direção no cartão.
 
 O seletor acompanha a altura da janela, com 12 dp de margem acima e abaixo. O caminho e os botões ficam fixos enquanto a árvore rola. Ao expandir um ramo, a pasta sobe até o topo ou até a lista chegar ao fim. Selecionar pelo nome, recolher um ramo ou receber novos dados mantém a posição sempre que o espaço permite.
 
@@ -18,11 +19,20 @@ O seletor mostra a árvore de **Meu Drive** da conta escolhida. Arquivos, atalho
 
 Somente **Salvar** grava o vínculo no H2. A validação local confere os limites do ID e do nome e o formato do caminho absoluto. O seletor de pasta local usa o diálogo nativo do sistema operacional; a escolha retorna um caminho absoluto normalizado, e o campo continua aceitando preenchimento manual.
 
+## Escolher a direção de cada mapeamento
+
+| Opção | O que o motor poderá fazer |
+|---|---|
+| **↕ Bidirecional** (padrão) | Baixar arquivos do Drive e enviar alterações de arquivos locais independentes, conforme a comparação de versões. |
+| **↓ Somente download** | Baixar arquivos do Drive. Alterações e exclusões locais ficam no computador. |
+
+Nos dois modos, as cópias exportadas de Docs, Sheets e Slides seguem apenas do Drive para o computador. Por exemplo, se uma planilha gerar `Dados.ods` e `Dados.csv` e você criar `pessoal.csv` na mesma pasta, só `pessoal.csv` poderá ser enviado no modo bidirecional. O vínculo da cópia com a planilha é o que a identifica, mesmo quando dois arquivos têm a mesma extensão.
+
 ## Editar, remover e sincronizar
 
-- **Editar** abre o vínculo salvo. O campo mostra o nome até o caminho estar disponível no cache. Abra o seletor para localizar a pasta pelo ID ou escolher outra. **Cancelar** no formulário descarta o rascunho. A edição preserva a conta, a direção, a pausa e a data da última sincronização.
+- **Editar** abre o vínculo com a direção salva. Para mudar apenas a direção, selecione a outra opção e clique em **Salvar**. A conta, a pausa e a data da última sincronização são preservadas. O campo do Drive mostra o nome até o caminho estar disponível no cache. Abra o seletor para localizar a pasta pelo ID ou escolher outra.
+- **Cancelar** descarta o rascunho. Se a gravação falhar, a seleção fica disponível para tentar novamente.
 - **✕ Remover** pede confirmação e mostra as duas pastas. A confirmação exclui o vínculo cadastrado. Os arquivos locais e remotos e os registros de transferência continuam disponíveis.
-- **↕ Bidirecional** é a direção inicial. Vínculos de download aparecem como **↓ Somente download**. A escolha de direção pelo formulário está prevista na #21.
 - **Sincronizar agora** fica desabilitado enquanto o motor da #23 está em desenvolvimento. Cadastrar um vínculo não inicia transferências.
 
 ## Como a tela atualiza os dados
@@ -33,4 +43,6 @@ Fechar a lista cancela as consultas pendentes. Uma leitura incompleta recomeça 
 
 `Main` compartilha o `MappingRepository` com o login e cria o `MappingsViewModel` no escopo da janela. Ao entrar em Mapeamentos, o Compose pede a lista da conta selecionada. O modelo executa as transações em `Dispatchers.IO` e publica o estado na thread da interface. Cada abertura tem uma geração própria para que o resultado de uma leitura anterior não apareça em outra conta.
 
-A edição grava somente as três colunas do formulário. Na remoção confirmada, `removeKeepingHistory` torna nulo o campo `mapping_id` das transferências daquele vínculo e remove o cadastro na mesma transação. O histórico mantém conta, arquivo, direção, data e resultado.
+O formulário mantém a direção em memória até **Salvar**. Na criação, `MappingFields.syncDirection` define o valor de `folder_mappings.sync_direction`. Na edição, `updateFolders` grava a direção somente quando a seleção difere da original. Assim, editar as pastas preserva uma mudança de direção feita por outra gravação. A tela usa o resultado relido na mesma transação.
+
+Na remoção confirmada, `removeKeepingHistory` torna nulo o campo `mapping_id` das transferências daquele vínculo e remove o cadastro na mesma transação. O histórico mantém conta, arquivo, direção, data e resultado.

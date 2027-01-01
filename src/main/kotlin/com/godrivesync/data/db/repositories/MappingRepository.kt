@@ -58,16 +58,20 @@ class MappingRepository(private val database: Database) {
     }
 
     /**
-     * Edita somente os campos do formulário para o vínculo de [accountId]. Lê a linha resultante
-     * na mesma transação para refletir direção, pausa e data atuais, inclusive após outra gravação.
+     * Atualiza as pastas do vínculo de [accountId] e, se informada, a [newDirection].
+     * Omitir a direção no UPDATE preserva uma mudança concorrente ao editar só as pastas.
+     * A releitura na mesma transação devolve também a pausa e a data atuais.
      */
-    fun updateFolders(accountId: Int, id: Int, driveId: String, name: String, path: String): FolderMapping =
+    fun updateFolders(
+        accountId: Int, id: Int, driveId: String, name: String, path: String, newDirection: SyncDirection? = null,
+    ): FolderMapping =
         transaction(database) {
             val target = (FolderMappingsTable.id eq id) and (FolderMappingsTable.accountId eq accountId)
             check(FolderMappingsTable.update({ target }) {
                 it[driveFolderId] = driveId
                 it[driveFolderName] = name
                 it[localFolderPath] = path
+                if (newDirection != null) it[syncDirection] = newDirection.name
             } == 1) { "Mapeamento ausente nesta conta." }
             FolderMappingsTable.selectAll().where { target }.single().toMapping()
         }

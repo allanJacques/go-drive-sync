@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.godrivesync.data.db.repositories.MappingRepository
 import com.godrivesync.data.models.FolderMapping
+import com.godrivesync.data.models.SyncDirection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -33,8 +34,13 @@ data class MappingsState(
     val error: String? = null,
 )
 
-/** Pasta confirmada no seletor e caminho local informado no formulário. O caminho segue as regras do sistema operacional em execução. */
-data class MappingFields(val driveId: String, val name: String, val path: String) {
+/** Rascunho enviado ao salvar. [syncDirection] é a opção selecionada para este par de pastas. */
+data class MappingFields(
+    val driveId: String,
+    val name: String,
+    val path: String,
+    val syncDirection: SyncDirection,
+) {
     /** Devolve a orientação do primeiro campo inválido ou null quando o cadastro pode ser salvo. */
     fun validationError(): String? {
         if (!FOLDER_ID.matches(driveId.trim())) return "Selecione uma pasta válida no Drive."
@@ -107,9 +113,13 @@ class MappingsViewModel(
             val driveId = fields.driveId.trim()
             val name = fields.name
             val updated = if (id == null) {
-                items + repository.save(FolderMapping(accountId, driveId, name, fields.path))
+                items + repository.save(FolderMapping(accountId, driveId, name, fields.path,
+                    syncDirection = fields.syncDirection))
             } else {
-                val saved = repository.updateFolders(accountId, id, driveId, name, fields.path)
+                // Só grava uma direção diferente da exibida ao abrir o formulário. O banco pode
+                // ter recebido outra atualização enquanto o usuário editava os caminhos.
+                val change = fields.syncDirection.takeIf { it != form.original.syncDirection }
+                val saved = repository.updateFolders(accountId, id, driveId, name, fields.path, change)
                 items.map { if (it.id == id) saved else it }
             }
             MappingsState(accountId, updated)

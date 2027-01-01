@@ -67,6 +67,9 @@ class MappingRepositoryTest : RepositoryTestSupport() {
         assertFailsWith<IllegalArgumentException> { repository.save(saved) }
         assertFailsWith<IllegalArgumentException> { repository.update(mapping(firstId)) }
         assertFailsWith<IllegalArgumentException> { repository.update(saved.copy(accountId = secondId)) }
+        assertFailsWith<IllegalStateException> {
+            repository.updateFolders(secondId, saved.id!!, "outra", "Fotos", "/tmp/fotos", SyncDirection.DOWNLOAD_ONLY)
+        }
         assertFailsWith<ExposedSQLException> { repository.save(mapping(Int.MAX_VALUE)) }
         assertEquals(listOf(saved), repository.findByAccountId(firstId))
         assertTrue(repository.findByAccountId(secondId).isEmpty())

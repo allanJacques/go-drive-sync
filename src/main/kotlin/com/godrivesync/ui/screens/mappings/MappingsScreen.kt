@@ -1,12 +1,17 @@
 package com.godrivesync.ui.screens.mappings
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.godrivesync.data.models.FolderMapping
@@ -89,16 +94,55 @@ private fun MappingCard(mapping: FolderMapping, onDialog: (MappingDialog) -> Uni
     AppPanel(Modifier.fillMaxWidth(), inset = true, spacing = 6.dp) {
         Text(mapping.driveFolderName, style = MaterialTheme.typography.titleMedium)
         Text("→ " + mapping.localFolderPath)
-        val direction = when (mapping.syncDirection) {
-            SyncDirection.BIDIRECTIONAL -> "↕ Bidirecional"
-            SyncDirection.DOWNLOAD_ONLY -> "↓ Somente download"
-        }
+        val direction = mapping.syncDirection.label
         Text(if (mapping.enabled) direction else "$direction · Pausado", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             OutlinedButton({ onDialog(MappingDialog.Form(mapping)) }) { Text("Editar") }
             TextButton({ onDialog(MappingDialog.Remove(mapping)) }) { Text("✕ Remover") }
             OutlinedButton(onClick = { onSync?.invoke(mapping.accountId, requireNotNull(mapping.id)) },
                 enabled = onSync != null && mapping.id != null) { Text("Sincronizar agora") }
+        }
+    }
+}
+
+/** Rótulo compartilhado pelo cartão e pelo formulário. Os nomes gravados no H2 continuam estáveis. */
+private val SyncDirection.label: String
+    get() = when (this) {
+        SyncDirection.BIDIRECTIONAL -> "↕ Bidirecional"
+        SyncDirection.DOWNLOAD_ONLY -> "↓ Somente download"
+    }
+
+/**
+ * Exibe uma opção por direção. O formulário guarda [selected] e recebe a escolha em [onSelect].
+ * Como em um ButtonGroup do Swing, só uma opção fica marcada. Aqui a recomposição deriva
+ * as duas marcas do mesmo valor, e [enabled] bloqueia o grupo durante a gravação.
+ */
+@Composable
+private fun DirectionPicker(selected: SyncDirection, enabled: Boolean, onSelect: (SyncDirection) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        Text("Direção de sincronização", style = MaterialTheme.typography.labelLarge)
+        for (direction in SyncDirection.entries) {
+            val checked = direction == selected
+            // A linha inteira recebe foco e cliques. O botão sem callback evita uma segunda
+            // ação de acessibilidade para a mesma escolha e inclui o texto na área clicável.
+            Row(
+                Modifier.fillMaxWidth().selectable(checked, enabled, Role.RadioButton) { onSelect(direction) }
+                    .heightIn(min = 48.dp).padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RadioButton(selected = checked, onClick = null, enabled = enabled)
+                Column {
+                    Text(direction.label, style = MaterialTheme.typography.titleSmall,
+                        color = if (checked && enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    val description = when (direction) {
+                        SyncDirection.BIDIRECTIONAL -> "Baixa do Drive e envia alterações locais."
+                        SyncDirection.DOWNLOAD_ONLY -> "Baixa do Drive sem enviar alterações locais."
+                    }
+                    Text(description, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
@@ -114,24 +158,36 @@ private fun MappingForm(
         mutableStateOf(original?.let { DriveFolderNode(it.driveFolderId, it.driveFolderName, null) })
     }
     var path by remember(original) { mutableStateOf(original?.localFolderPath.orEmpty()) }
+    // Uma falha de validação recompõe o diálogo sem reiniciar a seleção. Reabrir lê o valor salvo.
+    var direction by remember(original) { mutableStateOf(original?.syncDirection ?: SyncDirection.BIDIRECTIONAL) }
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.width(480.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text(if (original == null) "Novo mapeamento" else "Editar mapeamento") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // A confirmação troca ID e nome juntos. O caminho local pertence ao formulário.
-                DriveFolderPicker(picker, folder, enabled = !state.busy) { folder = it }
-                OutlinedTextField(folder?.id.orEmpty(), {}, Modifier.fillMaxWidth(), enabled = false,
-                    singleLine = true, label = { Text("ID da pasta no Drive") })
-                // O mesmo estado path alimenta digitação manual e o retorno do diálogo nativo.
-                LocalFolderPicker(path, { path = it }, enabled = !state.busy, chooser = localFolderChooser)
+            val scroll = rememberScrollState()
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Em janelas baixas, só os campos rolam. A mensagem de erro e as ações permanecem visíveis.
+                Box(Modifier.weight(1f, fill = false)) {
+                    Column(Modifier.padding(end = 12.dp).verticalScroll(scroll),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // A confirmação troca ID e nome juntos. O caminho local pertence ao formulário.
+                        DriveFolderPicker(picker, folder, enabled = !state.busy) { folder = it }
+                        OutlinedTextField(folder?.id.orEmpty(), {}, Modifier.fillMaxWidth(), enabled = false,
+                            singleLine = true, label = { Text("ID da pasta no Drive") })
+                        // O mesmo estado path alimenta digitação manual e o retorno do diálogo nativo.
+                        LocalFolderPicker(path, { path = it }, enabled = !state.busy, chooser = localFolderChooser)
+                        DirectionPicker(direction, enabled = !state.busy) { direction = it }
+                    }
+                    // A barra acompanha a altura medida dos campos sem esticar o diálogo em telas grandes.
+                    VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.matchParentSize().wrapContentWidth(Alignment.End))
+                }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            Button({ folder?.let { onSave(MappingFields(it.id, it.name, path)) } },
+            Button({ folder?.let { onSave(MappingFields(it.id, it.name, path, direction)) } },
                 enabled = !state.busy && folder != null) {
                 Text(if (state.busy) "Salvando…" else "Salvar")
             }

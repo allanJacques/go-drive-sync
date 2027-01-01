@@ -84,12 +84,21 @@ class MappingsScreenTest {
                 }
                 /** Invoca o mesmo callback semântico que o botão oferece à acessibilidade. */
                 fun click(label: String) { node(label).config[SemanticsActions.OnClick].action!!.invoke() }
-                /** Simula os eventos de mouse no ícone ou no texto, sem chamar o callback diretamente. */
-                fun doubleClick(label: String, onIcon: Boolean) {
+                /** Rola os campos do diálogo até a última opção, inclusive no painel menor. */
+                fun showDirections() {
+                    val scroll = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                        .last { it.config.contains(SemanticsActions.ScrollBy) }
+                    scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 2_000f)
+                    val download = node("↓ Somente download")
+                    assertEquals(Role.RadioButton, download.config[SemanticsProperties.Role])
+                    assertTrue(download.boundsInWindow.height > 0f)
+                }
+                /** Simula [count] cliques no ícone ou no texto, sem chamar o callback diretamente. */
+                fun mouseClick(label: String, onIcon: Boolean, count: Int = 1) {
                     val bounds = node(label).boundsInWindow
-                    // Nesta cena de densidade 1, o ícone ocupa os primeiros 18 px da linha selecionável.
+                    // Nesta cena de densidade 1, o ponto a 9 px da esquerda alcança o ícone ou o botão de opção.
                     val position = bounds.center.copy(x = bounds.left + if (onIcon) 9f else 40f)
-                    repeat(2) {
+                    repeat(count) {
                         scene.sendPointerEvent(PointerEventType.Press, position, timeMillis = frame / 1_000_000,
                             button = PointerButton.Primary)
                         scene.sendPointerEvent(PointerEventType.Release, position, timeMillis = frame / 1_000_000 + 20,
@@ -107,6 +116,7 @@ class MappingsScreenTest {
                     node("Nenhum mapeamento cadastrado para esta conta.")
                     click("+ Novo mapeamento")
                     node("Novo mapeamento")
+                    assertTrue(node("↕ Bidirecional").config[SemanticsProperties.Selected])
                     assertTrue(node("Salvar").boundsInRoot.height > 0f)
                     assertTrue(node("Salvar").config.contains(SemanticsProperties.Disabled))
                     click("Escolher pasta")
@@ -144,8 +154,20 @@ class MappingsScreenTest {
                     click("Escolher pasta local")
                     assertEquals(2, chooserCalls)
                     assertEquals("", chooserInitial)
+                    showDirections()
+                    mouseClick("↓ Somente download", onIcon = false)
+                    assertFalse(node("↕ Bidirecional").config[SemanticsProperties.Selected])
+                    assertTrue(node("↓ Somente download").config[SemanticsProperties.Selected])
+                    scene.render(frame).use { image ->
+                        image.encodeToData()!!.use { File(directory, "direcao-${style.id}-$width.png").writeBytes(it.bytes) }
+                    }
                     click("Salvar")
-                    assertEquals(MappingFields("final", "Relatórios", "/tmp/projetos"), saved)
+                    assertEquals(MappingFields("final", "Relatórios", "/tmp/projetos", SyncDirection.DOWNLOAD_ONLY), saved)
+                    state.value = state.value.copy(busy = true)
+                    assertTrue(node("↕ Bidirecional").config.contains(SemanticsProperties.Disabled))
+                    state.value = state.value.copy(busy = false, error = "Erro ao salvar")
+                    assertTrue(node("Erro ao salvar").boundsInWindow.height > 0f)
+                    assertTrue(node("↓ Somente download").config[SemanticsProperties.Selected])
                     click("Cancelar")
                     assertNull(state.value.dialog)
                     state.value = ready
@@ -157,6 +179,13 @@ class MappingsScreenTest {
                     assertEquals(5 to 13, sync)
                     click("Editar")
                     assertEquals(MappingDialog.Form(second), state.value.dialog)
+                    assertTrue(node("↓ Somente download").config[SemanticsProperties.Selected])
+                    showDirections()
+                    mouseClick("↕ Bidirecional", onIcon = true)
+                    assertTrue(node("↕ Bidirecional").config[SemanticsProperties.Selected])
+                    click("Cancelar")
+                    click("Editar")
+                    assertTrue(node("↓ Somente download").config[SemanticsProperties.Selected])
                     // Cancelar o diálogo nativo mantém o caminho salvo que já estava no campo.
                     chosenPath = null
                     click("Escolher pasta local")
@@ -166,20 +195,21 @@ class MappingsScreenTest {
                     click("Relatórios")
                     click("Cancelar")
                     click("Salvar")
-                    assertEquals(MappingFields("pasta", "Fotos", second.localFolderPath), saved)
+                    val unchanged = MappingFields("pasta", "Fotos", second.localFolderPath, SyncDirection.DOWNLOAD_ONLY)
+                    assertEquals(unchanged, saved)
                     click("Fotos")
-                    doubleClick("Projetos", onIcon = true)
+                    mouseClick("Projetos", onIcon = true, count = 2)
                     node("Meu Drive / Projetos")
                     assertNull(picker.selectedId)
                     assertEquals(MappingDialog.Form(second), state.value.dialog)
                     click("Meu Drive / Projetos")
-                    doubleClick("Relatórios", onIcon = false)
+                    mouseClick("Relatórios", onIcon = false, count = 2)
                     node("Meu Drive / Projetos / Relatórios")
                     assertNull(picker.selectedId)
                     assertEquals(MappingDialog.Form(second), state.value.dialog)
-                    assertEquals(MappingFields("pasta", "Fotos", second.localFolderPath), saved)
+                    assertEquals(unchanged, saved)
                     click("Salvar")
-                    assertEquals(MappingFields("final", "Relatórios", second.localFolderPath), saved)
+                    assertEquals(unchanged.copy(driveId = "final", name = "Relatórios"), saved)
                     click("Meu Drive / Projetos / Relatórios")
                     fail = true
                     click("Atualizar pastas")
@@ -194,6 +224,10 @@ class MappingsScreenTest {
                     node("Relatórios")
                     assertNull(picker.selectedId)
                     assertEquals(MappingDialog.Form(second), state.value.dialog)
+                    showDirections()
+                    click("↕ Bidirecional")
+                    click("Salvar")
+                    assertEquals(SyncDirection.BIDIRECTIONAL, saved?.syncDirection)
                     click("Cancelar")
                     click("✕ Remover")
                     assertEquals(MappingDialog.Remove(second), state.value.dialog)

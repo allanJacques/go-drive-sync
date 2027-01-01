@@ -259,6 +259,21 @@ separadamente. A #24 reavaliará os formatos pendentes e a #30 permitirá salvar
 seleção. A gravação da ocorrência no H2 pertence à #28. A última cópia íntegra
 permanece disponível após uma falha.
 
+## Direção das transferências por mapeamento
+
+`FileHandler` executa uma transferência individual. Na comparação da #22, o motor
+deverá consultar `SyncDirectionPolicy` para cada mapeamento ativo antes de montar
+a fila da #23. Salvar a direção no formulário não inicia transferências.
+
+- `exportFormatsFor(type)` aplica a seleção de MIME por tipo da #30 nos dois modos.
+  Um tipo sem preferência usa o padrão Office. Uma seleção vazia permanece vazia.
+  A disponibilidade no catálogo é verificada separadamente.
+- `allowsDriveChange(localPath, exportedPaths)` restringe uploads e exclusões no Drive
+  a binários independentes em modo bidirecional. A comparação fornecerá o conjunto de
+  caminhos absolutos normalizados das saídas vinculadas à conta e ao mapeamento,
+  incluindo cópias ainda gerenciadas de formatos desmarcados. Antes de agendar uma
+  operação permitida, o motor ainda precisa verificar versões, exclusões confirmadas e conflitos.
+
 ## Renomeação local de um arquivo binário
 
 Considere um mapeamento bidirecional em que `A.pdf` já foi sincronizado e o
@@ -351,7 +366,10 @@ cancelamento, recusa de criação e recuperação da confirmação do último bl
 A suíte também consulta o catálogo simulado, exporta os três padrões Office e várias
 saídas do mesmo documento e verifica os caminhos e bytes gravados. Os testes de
 recusa conferem o motivo e a etapa, a nova consulta de capacidades e a conservação
-do destino anterior.
+do destino anterior. Para testar a direção, a suíte exporta uma planilha em ODS e
+CSV e cria um CSV independente na mesma pasta temporária. Só o CSV independente
+pode entrar na fila de upload em modo bidirecional. Em **Somente download**,
+nenhum dos três arquivos é elegível.
 
 Referências oficiais:
 
