@@ -100,6 +100,13 @@ somente após conferir a estrutura conhecida. Detalhes em [Banco de dados](docs/
 
 ---
 
+### 3.4 Estado confirmado por mapeamento (V3)
+
+`synced_files` vincula um binário ao mapeamento e ao ID do Drive. `exported_files`
+distingue ainda o MIME de cada saída. Ambas registram o caminho relativo, o tamanho
+local e os instantes local e remoto confirmados. O mapeamento determina a conta.
+A limpeza do histórico preserva esses dados. [Contrato de persistência](docs/BANCO-DE-DADOS.md#estado-confirmado-dos-arquivos)
+
 ## 4. Layout e Telas
 
 ### Navegação
