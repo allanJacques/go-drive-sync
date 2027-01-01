@@ -23,7 +23,7 @@ class MappingsViewModelTest : RepositoryTestSupport() {
         val scope = CoroutineScope(Dispatchers.Unconfined + Job())
         try {
             val vm = MappingsViewModel(repository, scope, Dispatchers.Unconfined)
-            val fields = MappingFields("pasta-123", "Projetos", temporaryFolder.root.absolutePath)
+            val fields = MappingFields("pasta-123", "Projetos", temporaryFolder.root.absolutePath, SyncDirection.BIDIRECTIONAL)
             vm.open(owner)
             vm.show(MappingDialog.Form(null))
             vm.save(fields.copy(path = "relativo"))
@@ -36,7 +36,7 @@ class MappingsViewModelTest : RepositoryTestSupport() {
             assertEquals(SyncDirection.BIDIRECTIONAL, created.syncDirection)
             val record = history.insert(entry(owner, created.id))
 
-            // Simula o motor atualizando campos depois de a tela ter carregado a linha.
+            // Simula outra gravação depois de a tela ter carregado a linha.
             repository.update(created.copy(syncDirection = SyncDirection.DOWNLOAD_ONLY, enabled = false, lastSync = date))
             vm.show(MappingDialog.Form(created))
             val edited = fields.copy(driveId = "outra-pasta", name = "Arquivo", path = Path.of(fields.path, "arquivo").toString())
@@ -59,6 +59,38 @@ class MappingsViewModelTest : RepositoryTestSupport() {
             assertEquals(listOf(record.copy(mappingId = null)), history.findByAccountId(owner))
             assertEquals(listOf(otherMapping), repository.findByAccountId(other))
             assertEquals(listOf(otherEntry), history.findByAccountId(other))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** Cria um vínculo de download e alterna só a direção, relendo o H2 a cada edição. */
+    @Test
+    fun `salva a direcao por mapeamento e preserva pausa e ultima sincronizacao`() = withDatabase { db ->
+        val owner = AccountRepository(db).save(account()).id!!
+        val repository = MappingRepository(db)
+        val sibling = repository.save(mapping(owner))
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        try {
+            val vm = MappingsViewModel(repository, scope, Dispatchers.Unconfined)
+            val fields = MappingFields("fotos", "Fotos", temporaryFolder.root.absolutePath, SyncDirection.DOWNLOAD_ONLY)
+            vm.open(owner)
+            vm.show(MappingDialog.Form(null))
+            vm.save(fields)
+            val created = repository.findByAccountId(owner).last()
+            assertEquals(SyncDirection.DOWNLOAD_ONLY, created.syncDirection)
+
+            for (direction in listOf(SyncDirection.BIDIRECTIONAL, SyncDirection.DOWNLOAD_ONLY)) {
+                vm.open(owner)
+                val original = vm.state.items!!.last()
+                vm.show(MappingDialog.Form(original))
+                // A pausa e a data podem mudar enquanto o formulário está aberto.
+                repository.update(original.copy(enabled = false, lastSync = date))
+                vm.save(fields.copy(syncDirection = direction))
+                val expected = listOf(sibling, created.copy(syncDirection = direction, enabled = false, lastSync = date))
+                assertEquals(expected, vm.state.items)
+                assertEquals(expected, repository.findByAccountId(owner))
+            }
         } finally {
             scope.cancel()
         }

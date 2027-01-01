@@ -1,7 +1,7 @@
 # Go Drive Sync — Plano do Projeto
 
 > **Status:** Rascunho / Planejamento
-> **Última atualização:** 2026-11-25
+> **Última atualização:** 2027-01-01
 > **Aviso:** Este documento é um rascunho. Decisões podem ser revistas durante a implementação.
 
 ---
@@ -158,7 +158,7 @@ Não existe uma conta ativa exclusiva: o contexto visual de uma conta não limit
 │     ↕ Bidirecional    [✕] [Sincronizar]  │
 │                                          │
 │  ☁️ Meu Drive/Fotos → ~/fotos            │
-│     ↓ Download only   [✕] [Sincronizar]  │
+│     ↓ Somente download [✕] [Sincronizar] │
 │                                          │
 │  [+ Novo mapeamento]                     │
 └──────────────────────────────────────────┘
@@ -174,8 +174,9 @@ a digitação de ID e nome no cadastro e na edição. A raiz aparece primeiro, s
 setas e do carregamento do catálogo em segundo plano. Cada conta tem um cache em memória.
 A #20 integra o seletor de pasta local com diálogo nativo (`JFileChooser` com
 `DIRECTORIES_ONLY`), mantendo a digitação manual e o caminho atual quando o usuário cancela.
-A escolha de direção (#21) e o motor de sincronização (#23)
-completam o fluxo em etapas. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
+Na #21, o formulário permite escolher **Bidirecional** (padrão) ou **Somente download**
+na criação e na edição. O cartão mostra a direção salva. O motor da #23 executará
+as transferências. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
 ### 4.3 Dashboard
 
@@ -424,6 +425,10 @@ do download binário. O contrato distingue a ausência do formato no catálogo d
 recusa durante a transferência. [Guia do cliente Drive](docs/CLIENTE-DRIVE.md#exportar-um-documento-nativo)
 
 ### 5.4 Regra de Direção por Tipo
+
+Na #21, `SyncDirectionPolicy` recebe a direção do mapeamento e os formatos selecionados
+por tipo de documento. A comparação da #22 fornecerá os caminhos das cópias gerenciadas
+para excluir essas saídas de uploads e de exclusões no Drive, mesmo em modo bidirecional.
 
 | Tipo de arquivo | Download (nuvem → local) | Upload (local → nuvem) |
 |---|---|---|

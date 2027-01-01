@@ -6,6 +6,7 @@ import com.google.api.client.testing.http.MockLowLevelHttpRequest
 import com.google.api.client.testing.http.MockLowLevelHttpResponse
 import com.godrivesync.data.db.repositories.AccountRepository
 import com.godrivesync.data.db.repositories.RepositoryTestSupport
+import com.godrivesync.data.models.SyncDirection
 import com.godrivesync.data.security.LocalTokenKeyStore
 import com.godrivesync.drive.api.DriveApiClient
 import com.godrivesync.drive.api.DriveExportCatalog
@@ -330,6 +331,29 @@ class FileHandlerTest : RepositoryTestSupport() {
         assertEquals(1, catalogCalls)
         assertEquals(9, exportRequests.size)
         assertEquals(0, metadataCalls)
+    }
+
+    /** Gera ODS e CSV via SDK simulado e verifica a elegibilidade dos arquivos encontrados na pasta. */
+    @Test
+    fun `somente o csv independente pode voltar ao Drive em modo bidirecional`() = scenarioWithClient { client, handler, target ->
+        val sheets = GoogleDocumentType.SHEETS
+        val formats = setOf("application/vnd.oasis.opendocument.spreadsheet", "text/csv")
+        val catalog = client.listExportFormats()
+        for (direction in SyncDirection.entries) {
+            val folder = Files.createDirectory(target.resolveSibling(direction.name))
+            val personal = Files.writeString(folder.resolve("pessoal.csv"), "nome,valor")
+            val policy = SyncDirectionPolicy(direction, mapOf(sheets to formats))
+            // Os caminhos publicados representam os vínculos que a comparação da #22 manterá por original.
+            val copies = policy.exportFormatsFor(sheets).mapTo(mutableSetOf()) { mime ->
+                handler.exportFile("item", sheets.mimeType, folder.resolve("Dados"), mime, catalog)
+            }
+            assertEquals(setOf(folder.resolve("Dados.ods"), folder.resolve("Dados.csv")), copies)
+            val candidates = Files.list(folder).use { files ->
+                files.filter { policy.allowsDriveChange(it, copies) }.toList()
+            }
+            val expected = if (direction == SyncDirection.BIDIRECTIONAL) listOf(personal) else emptyList()
+            assertEquals(expected, candidates)
+        }
     }
 
     /** Um MIME inédito continua selecionável e exportável. Cada um recebe um caminho próprio e repetível. */

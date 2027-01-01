@@ -92,7 +92,10 @@ ou recolher ramos. Expandir seleciona a pasta e a aproxima do topo para mostrar 
 filhos. Para confirmar, clique em **Selecionar** ou dê um duplo clique no nome ou ícone da pasta. O formulário
 preenche nome e ID automaticamente. Na #20, **Escolher pasta local** abre o diálogo nativo do
 sistema operacional e preenche o caminho absoluto; o campo continua aceitando digitação manual,
-e cancelar preserva o valor atual. Clique em **Salvar**.
+e cancelar preserva o valor atual. Na #21, escolha **↕ Bidirecional** (padrão) ou
+**↓ Somente download** e clique em **Salvar**. Para mudar a direção de um vínculo,
+clique em **Editar** no cartão. Cópias exportadas de Docs, Sheets e Slides seguem
+sempre do Drive para o computador.
 A sincronização manual ficará disponível com o motor da #23. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
 ### Listagem de arquivos e pastas do Drive
