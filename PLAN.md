@@ -314,14 +314,17 @@ go-drive-sync/
 │       │   │   │   ├── tables/
 │       │   │   │   │   ├── AccountsTable.kt
 │       │   │   │   │   ├── FolderMappingsTable.kt
+│       │   │   │   │   ├── SyncFileTables.kt
 │       │   │   │   │   └── SyncHistoryTable.kt
 │       │   │   │   └── repositories/
 │       │   │   │       ├── AccountRepository.kt
 │       │   │   │       ├── MappingRepository.kt
+│       │   │   │       ├── SyncStateRepository.kt
 │       │   │   │       └── HistoryRepository.kt
 │       │   │   └── models/
 │       │   │       ├── Account.kt
 │       │   │       ├── FolderMapping.kt
+│       │   │       ├── FileBinding.kt
 │       │   │       ├── SyncDirection.kt
 │       │   │       └── SyncHistoryEntry.kt
 │       │   ├── drive/
@@ -331,6 +334,8 @@ go-drive-sync/
 │       │   │   │   └── DriveApiClient.kt
 │       │   │   └── sync/
 │       │   │       ├── SyncEngine.kt
+│       │   │       ├── SyncPlanner.kt
+│       │   │       ├── SyncPlan.kt
 │       │   │       └── FileHandler.kt
 │       │   └── ui/
 │       │       ├── theme/
@@ -398,8 +403,13 @@ Nas seguintes, parte da posição salva. Só confirma a posição final depois q
 consumidor processa todo o lote. A #24 integrará o agendamento dessa operação.
 [Contrato do cliente](docs/CLIENTE-DRIVE.md#ler-mudanças-incrementais)
 
+Na #22, `SyncEngine.compare` lê as duas árvores por mapeamento habilitado da
+conta e consulta os vínculos confirmados no H2. `SyncPlanner` compara versões
+e reserva destinos. Cada `SyncPlan` lista as operações, os conflitos e as saídas
+indisponíveis sem executar transferências. [Contrato e exemplos](docs/CLIENTE-DRIVE.md#comparar-pastas-com-o-syncengine)
+
 Em um mapeamento bidirecional, se o usuário renomear um binário local de `A.pdf`
-para `B.pdf`, a #22 tratará o desaparecimento do caminho antigo e a presença do
+para `B.pdf`, a #22 trata o desaparecimento do caminho antigo e a presença do
 novo como exclusão e criação. A exclusão exige que uma sincronização anterior
 tenha confirmado `A.pdf` nos dois lados. A comparação dispensa inferir identidade
 por identificador local, evento de renomeação ou conteúdo idêntico.
@@ -410,7 +420,7 @@ duplicatas. A #24 verificará as mudanças locais mesmo após reinício e com
 `changes.list` vazio. Alterações concorrentes seguem a política de conflitos da #25.
 O efeito dessa regra no Drive se limita a arquivos binários em mapeamentos bidirecionais.
 
-Para originais nativos, a #22 acompanhará cada saída por conta, mapeamento, ID do
+Para originais nativos, a #22 acompanha cada saída por conta, mapeamento, ID do
 Drive e formato. A #23 executará uma operação por saída. Ao sincronizar um arquivo,
 o motor atualizará os formatos marcados e removerá as cópias geradas dos formatos
 desmarcados. A #24 aplicará alterações de preferência mesmo com o original inalterado.
@@ -434,7 +444,7 @@ recusa durante a transferência. [Guia do cliente Drive](docs/CLIENTE-DRIVE.md#e
 ### 5.4 Regra de Direção por Tipo
 
 Na #21, `SyncDirectionPolicy` recebe a direção do mapeamento e os formatos selecionados
-por tipo de documento. A comparação da #22 fornecerá os caminhos das cópias gerenciadas
+por tipo de documento. A comparação da #22 fornece os caminhos das cópias gerenciadas
 para excluir essas saídas de uploads e de exclusões no Drive, mesmo em modo bidirecional.
 
 | Tipo de arquivo | Download (nuvem → local) | Upload (local → nuvem) |
@@ -542,7 +552,7 @@ As fotos usam HTTPS público dos hosts Google de imagem, sem Bearer ou redirects
 Falhas temporárias não abrem navegador, não apagam contas e não impedem as outras verificações.
 `REAUTHORIZATION_REQUIRED` oferece Reconectar, exigindo a mesma identidade Google.
 Cancelar OAuth reconcilia a lista local caso um commit já tenha ocorrido; fechar a janela cancela o scope.
-O motor automático permanece nas #22–#24; bandeja na #32 e preferências de execução na #30.
+A execução e o agendamento ficam nas #23 e #24. A bandeja está prevista na #32 e as preferências de execução na #30.
 Guia de uso, limites e validação: [Conexão de contas](docs/LOGIN-E-CONTAS.md).
 
 ### Gerenciamento de contas (issue #11)
@@ -655,6 +665,7 @@ O endpoint `changes.watch` exige uma URL pública com HTTPS (webhook) para receb
 | 2026-11-16 | Restaurar todas as contas automaticamente, sem "Entrar" nem conta ativa exclusiva | Esclarecimento aprovado na #10: selecionar conta serve à visualização; sincronização futura atende todas as contas e mapeamentos habilitados |
 | 2026-11-17 | Informar banco ocupado antes de encerrar; adiar decisões de concorrência para #47/M8 | Explicar a falha de abertura ao usuário sem alterar agora o modo do H2 ou a política de instâncias |
 | 2026-11-25 | Tratar a renomeação local de binário como exclusão e criação no Drive em mapeamentos bidirecionais (#22–#24) | Um nome novo no computador pode corresponder a outro arquivo, inclusive com conteúdo idêntico ao anterior. |
+| 2027-01-01 | Manter `synced_files` e `exported_files` no H2 por mapeamento (#22) | Distinguir primeira leitura de exclusão local após reinício e preservar a versão de cada formato mesmo ao limpar o histórico. |
 
 ---
 

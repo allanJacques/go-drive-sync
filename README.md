@@ -98,6 +98,17 @@ clique em **Editar** no cartão. Cópias exportadas de Docs, Sheets e Slides seg
 sempre do Drive para o computador.
 A sincronização manual ficará disponível com o motor da #23. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
+### Comparação de arquivos
+
+Na #22, `SyncEngine.compare()` percorre os mapeamentos habilitados de uma conta
+e devolve um plano por pasta. Compara binários por caminho relativo, datas e
+tamanho. Para Docs, Sheets e Slides, avalia cada formato escolhido separadamente.
+A comparação identifica conflitos e preserva o estado confirmado até a execução
+pela #23. A interface ainda não dispara a comparação nem executa operações.
+
+Veja [como o motor decide o que sincronizar](docs/CLIENTE-DRIVE.md#comparar-pastas-com-o-syncengine)
+e [como o H2 preserva os vínculos](docs/BANCO-DE-DADOS.md#estado-confirmado-dos-arquivos).
+
 ### Listagem de arquivos e pastas do Drive
 
 `DriveApiClient.listFiles(folderId)` reúne todas as páginas e devolve os filhos diretos

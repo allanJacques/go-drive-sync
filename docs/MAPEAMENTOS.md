@@ -35,6 +35,12 @@ Nos dois modos, as cópias exportadas de Docs, Sheets e Slides seguem apenas do 
 - **✕ Remover** pede confirmação e mostra as duas pastas. A confirmação exclui o vínculo cadastrado. Os arquivos locais e remotos e os registros de transferência continuam disponíveis.
 - **Sincronizar agora** fica desabilitado enquanto o motor da #23 está em desenvolvimento. Cadastrar um vínculo não inicia transferências.
 
+O motor da #22 mantém os vínculos dos arquivos ao mudar a direção, pausar ou
+renomear a mesma pasta do Drive. Trocar a pasta local ou escolher outro ID do
+Drive reinicia a comparação daquele mapeamento. A nova raiz começa sem
+exclusões confirmadas. Os arquivos das pastas anteriores permanecem onde estão.
+[Entenda a comparação](CLIENTE-DRIVE.md#comparar-pastas-com-o-syncengine).
+
 ## Como a tela atualiza os dados
 
 `DriveFolderTreeCache` guarda um `DriveFolderPickerViewModel` por ID de conta na memória da janela. A primeira abertura do dropdown consulta a raiz e antecipa os filhos em lotes. Enquanto o catálogo completo chega em segundo plano, expandir um ramo permite antecipar o próximo nível. O índice usa IDs para distinguir nomes repetidos. Recolher um ramo preserva a expansão dos descendentes.

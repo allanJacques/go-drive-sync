@@ -10,9 +10,11 @@ import com.godrivesync.data.models.LocalVersion
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.nio.file.Path
@@ -23,6 +25,26 @@ import java.time.Instant
  * Operações bloqueantes no [database] devem rodar em IO. Nenhuma delas transfere conteúdo.
  */
 class SyncStateRepository(private val database: Database) {
+    /**
+     * Reúne apenas caminhos de exportações em raízes que se sobrepõem a outro mapeamento de [active].
+     * Uma cópia de outra conta ou pasta pausada também ocupa espaço no disco. A consulta não expõe
+     * IDs do Drive nem autoriza gerenciar essas cópias, apenas impede tratá-las como arquivos pessoais.
+     */
+    internal fun overlappingExports(active: List<FolderMapping>): Set<Path> = transaction(database) {
+        val roots = active.associate { it.id to Path.of(it.localFolderPath).normalize() }
+        val shared = FolderMappingsTable.select(FolderMappingsTable.id, FolderMappingsTable.localFolderPath)
+            .associate { it[FolderMappingsTable.id] to Path.of(it[FolderMappingsTable.localFolderPath]).normalize() }
+            .filter { (id, path) ->
+                roots.any { (otherId, other) -> id != otherId && (path.startsWith(other) || other.startsWith(path)) }
+            }
+        if (shared.isEmpty()) return@transaction emptySet()
+        ExportedFilesTable.select(ExportedFilesTable.mappingId, ExportedFilesTable.relativePath)
+            .where { ExportedFilesTable.mappingId inList shared.keys }
+            .mapTo(mutableSetOf()) {
+                shared.getValue(it[ExportedFilesTable.mappingId]).resolve(it[ExportedFilesTable.relativePath]).normalize()
+            }
+    }
+
     /** Materializa os vínculos das duas tabelas numa única transação curta, sem manter o H2 aberto na varredura. */
     fun bindings(mapping: FolderMapping): List<FileBinding> = transaction(database) {
         val id = lockMapping(mapping)

@@ -254,35 +254,132 @@ de repetição. O tamanho do original pode diferir do tamanho convertido.
 | O Drive informa arquivo não exportável, tamanho excessivo ou falta de permissão | A exceção contém o motivo específico da recusa. |
 | Falha de rede, consulta inválida ou erro HTTP genérico | O cliente propaga a falha da operação. A seleção de formatos continua válida para reavaliação. |
 
-A #22 usará o vínculo de cada cópia local. A fila da #23 poderá tratar cada saída
+A #22 usa o vínculo de cada cópia local. A fila da #23 poderá tratar cada saída
 separadamente. A #24 reavaliará os formatos pendentes e a #30 permitirá salvar a
 seleção. A gravação da ocorrência no H2 pertence à #28. A última cópia íntegra
 permanece disponível após uma falha.
 
+## Comparar pastas com o SyncEngine
+
+Em uma corrotina, use um cliente da conta e os repositórios do mesmo banco.
+Este exemplo escolhe Excel e CSV para planilhas, mantém Word como padrão para
+documentos e desmarca todas as saídas de apresentações.
+
+```kotlin
+val estado = SyncStateRepository(database)
+val motor = SyncEngine(client, MappingRepository(database), estado)
+val planos = motor.compare(mapOf(
+    GoogleDocumentType.SHEETS to setOf(GoogleDocumentType.SHEETS.officeMimeType, "text/csv"),
+    GoogleDocumentType.SLIDES to emptySet(),
+))
+```
+
+A função suspensa usa `Dispatchers.IO` para manter o trabalho de disco e rede
+fora da thread gráfica. Cada `SyncPlan` contém o mapeamento habilitado e suas
+operações com caminhos relativos. A comparação consulta metadados sem transferir
+conteúdo, remover arquivos ou confirmar resultados. A conta em exibição na tela
+não restringe quais clientes o futuro agendador poderá consultar.
+
+O motor percorre cada subpasta do Drive com `listFiles` e cada árvore local com
+`File.walk`. Uma leitura incompleta, raiz ausente, link simbólico, nome remoto
+inseguro ou uma pasta ambígua interrompe a comparação da conta. A chamada
+propaga a falha sem devolver uma lista parcial de exclusões. Atalhos do Drive
+e tipos nativos fora de Docs, Sheets e Slides não geram transferências.
+Temporários locais no padrão `.go-drive-sync-*.part` ficam fora de novos uploads.
+
+### Decisões para binários
+
+`Pessoal/A.pdf` e `Trabalho/A.pdf` são caminhos independentes. No primeiro
+encontro, o motor compara tamanho e data de modificação em milissegundos UTC.
+Depois da confirmação, compara cada lado com sua própria data anterior. Assim,
+um download concluído às 15h de um arquivo modificado às 14h não provoca um
+upload só pela diferença de horários.
+
+| Situação | Resultado |
+|---|---|
+| Apenas no Drive, sem vínculo anterior | `Download` |
+| Apenas no computador, sem vínculo anterior | `Upload` de criação em modo bidirecional |
+| Versão remota mais recente no primeiro encontro ou só o Drive mudou depois | `Download` |
+| Versão local mais recente no primeiro encontro ou só o computador mudou depois | `Upload` para o ID existente em modo bidirecional |
+| Os dois lados estão em dia | `UpToDate`, com o vínculo que pode ser confirmado |
+| Caminho local desapareceu e o mesmo ID remoto continua inalterado | `RemoveRemote` em modo bidirecional ou `Download` em somente download |
+| Ambos mudaram, inclusive exclusão local com edição remota | `Conflict` para a política da #25 |
+| Empate de datas com tamanhos diferentes na primeira comparação, dados insuficientes para substituir ou excluir, ID ambíguo ou ausência remota de um binário local já vinculado em modo bidirecional | `Conflict` sem operação destrutiva |
+
+Em somente download, uma mudança exclusivamente local não gera envio. Em um
+`Upload`, `remote == null` significa criação. Se `parentFolderId` também for
+nulo, falta criar a subpasta no Drive. A comparação não faz essa criação.
+
+### Decisões para documentos nativos
+
+O motor considera a seleção, a cópia registrada para cada MIME e a versão atual
+do original. Se for preciso exportar, consulta `about.exportFormats` uma vez por
+conta na rodada. Um formato ausente de um catálogo válido resulta em
+`Unavailable` com o ID, o MIME e o motivo `EXPORT_FORMAT_UNSUPPORTED`, inclusive
+na primeira exportação. As demais saídas continuam independentes. A preferência
+e a versão anterior ficam intactas. Quando o formato volta, uma nova comparação
+propõe `Export` da versão atual.
+
+Uma cópia atual resulta em `UpToDate`. Uma saída nova, ausente, divergente ou
+desatualizada gera `Export` quando disponível. Desmarcar gera `RemoveExport`
+apenas para saídas vinculadas ao original. Desmarcar todas funciona da mesma
+forma. Se o conteúdo local divergiu pelos metadados, `preserveLocal` indica
+que a execução precisa preservá-lo antes de ocupar ou liberar o caminho.
+
+Para uma nova exportação, o motor reserva o primeiro nome disponível. Se
+`Ata.pdf` for pessoal e dois documentos se chamarem `Ata`, os destinos serão
+`Ata (2).pdf` e `Ata (3).pdf`. A ordem dos IDs desempata os originais. Depois
+da confirmação, cada saída reutiliza seu caminho registrado. A proteção é por
+caminho e mapeamento, sem inferir identidade a partir da extensão ou do conteúdo.
+
+Quando raízes locais coincidem ou uma contém a outra, as exportações já
+registradas pelos outros mapeamentos também ficam protegidas contra uploads,
+inclusive de contas diferentes e mapeamentos pausados. Só o vínculo proprietário
+pode propor a remoção da saída. Os planos de uma mesma chamada de `compare`
+reservam entre si os destinos de downloads e exportações. Essa reserva em
+memória termina com a chamada. Cabe à fila revalidar o destino antes de gravar.
+
+### Confirmação pela fila da #23
+
+A fila precisa conferir o vínculo, a seleção e os arquivos novamente antes de
+executar o plano. Só após confirmar uma transferência ou validar um item em dia
+deve chamar `estado.confirm(mapeamento, vinculo)`. A remoção concluída usa
+`estado.forget(mapeamento, vinculoAnterior)`. A próxima comparação refaz a
+decisão com o último estado confirmado, inclusive após reiniciar o aplicativo.
+Veja o [contrato do H2](BANCO-DE-DADOS.md#estado-confirmado-dos-arquivos).
+
+Os testes `SyncEngineTest`, `SyncStateRepositoryTest` e `DriveApiClientTest`
+cobrem arquivos e H2 temporários, reinício, colisões, respostas paginadas e
+catálogo simulado. Para executar somente esses testes, use o comando abaixo.
+
+```bash
+./gradlew test --tests '*SyncEngineTest' --tests '*SyncStateRepositoryTest' --tests '*DriveApiClientTest'
+```
+
 ## Direção das transferências por mapeamento
 
 `FileHandler` executa uma transferência individual. Na comparação da #22, o motor
-deverá consultar `SyncDirectionPolicy` para cada mapeamento ativo antes de montar
+consulta `SyncDirectionPolicy` para cada mapeamento ativo antes de montar
 a fila da #23. Salvar a direção no formulário não inicia transferências.
 
 - `exportFormatsFor(type)` aplica a seleção de MIME por tipo da #30 nos dois modos.
   Um tipo sem preferência usa o padrão Office. Uma seleção vazia permanece vazia.
   A disponibilidade no catálogo é verificada separadamente.
 - `allowsDriveChange(localPath, exportedPaths)` restringe uploads e exclusões no Drive
-  a binários independentes em modo bidirecional. A comparação fornecerá o conjunto de
+  a binários independentes em modo bidirecional. A comparação fornece o conjunto de
   caminhos absolutos normalizados das saídas vinculadas à conta e ao mapeamento,
-  incluindo cópias ainda gerenciadas de formatos desmarcados. Antes de agendar uma
-  operação permitida, o motor ainda precisa verificar versões, exclusões confirmadas e conflitos.
+  incluindo cópias ainda gerenciadas de formatos desmarcados. O motor também
+  verifica versões, exclusões confirmadas e conflitos antes de propor a operação.
 
 ## Renomeação local de um arquivo binário
 
 Considere um mapeamento bidirecional em que `A.pdf` já foi sincronizado e o
 nome `B.pdf` está livre. Se você renomear o arquivo para `B.pdf` no computador,
-o motor de sincronização previsto removerá o item de `A.pdf` no Drive pelo ID
-conhecido e criará `B.pdf` com um novo ID. Quem recebeu o link de `A.pdf`
+o plano propõe remover o item de `A.pdf` no Drive pelo ID conhecido e criar
+`B.pdf` com um novo ID na execução da #23. Quem recebeu o link de `A.pdf`
 precisará de um novo link para abrir `B.pdf`.
 
-O motor deverá reconhecer a ausência do caminho antigo mesmo se a mudança
+O motor reconhece a ausência do caminho antigo mesmo se a mudança
 ocorrer com o aplicativo fechado. Na primeira sincronização, um arquivo presente
 apenas no Drive é candidato a download. Em mapeamentos somente download e para
 cópias exportadas de Docs, Sheets ou Slides, a direção continua sendo do Drive

@@ -6,10 +6,14 @@ import com.google.api.client.http.LowLevelHttpResponse
 import com.google.api.client.testing.http.MockLowLevelHttpRequest
 import com.google.api.client.testing.http.MockLowLevelHttpResponse
 import com.godrivesync.data.db.repositories.AccountRepository
+import com.godrivesync.data.db.repositories.MappingRepository
 import com.godrivesync.data.db.repositories.RepositoryTestSupport
+import com.godrivesync.data.db.repositories.SyncStateRepository
 import com.godrivesync.data.security.LocalTokenKeyStore
 import com.godrivesync.drive.auth.*
 import com.godrivesync.drive.sync.DriveChangeTracker
+import com.godrivesync.drive.sync.SyncEngine
+import com.godrivesync.drive.sync.SyncOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.net.URI
 import java.net.URLDecoder
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -86,6 +91,40 @@ class DriveApiClientTest : RepositoryTestSupport() {
             assertEquals(0, server.tokenCalls.get())
             assertEquals(before, repository.findAll())
             assertFalse(page.toString().contains("proxima"))
+        }
+    } }
+
+    /** Liga o motor ao SDK real. A segunda página traz uma pasta cujo documento exige consultar o catálogo. */
+    @Test
+    fun `planeja com paginas subpastas e catalogo sem requisitar conteudo`() = withDatabase { db -> runBlocking {
+        DriveServer().use { server ->
+            val accounts = service(AccountRepository(db))
+            val id = accounts.authorizeAndSave().id
+            val mappings = MappingRepository(db)
+            val root = temporaryFolder.newFolder()
+            mappings.save(mapping(id).copy(localFolderPath = root.absolutePath))
+            val engine = SyncEngine(client(id, manager(accounts, server), server), mappings, SyncStateRepository(db))
+            val type = GoogleDocumentType.DOCS
+            server.apiBody = { token ->
+                when {
+                    server.paths.last() == "/drive/v3/about" ->
+                        """{"exportFormats":{"${type.mimeType}":["${type.officeMimeType}"]}}"""
+                    token == "mais" ->
+                        """{"files":[{"id":"sub","name":"Pasta","mimeType":"application/vnd.google-apps.folder"}]}"""
+                    server.queries.last()["q"] == "'sub' in parents and trashed = false" ->
+                        """{"files":[{"id":"ata","name":"Ata","mimeType":"${type.mimeType}","modifiedTime":"$now"}]}"""
+                    else -> """{"nextPageToken":"mais","files":[
+                        {"id":"foto","name":"foto.jpg","mimeType":"image/jpeg","size":"10","modifiedTime":"$now"}]}"""
+                }
+            }
+            val ops = engine.compare().single().operations
+            assertEquals(10L, ops.filterIsInstance<SyncOperation.Download>().single().remote.size)
+            val export = ops.filterIsInstance<SyncOperation.Export>().single()
+            assertEquals(Path.of("Pasta", "Ata.docx"), export.path)
+            assertEquals(now, export.remote.modifiedTime)
+            assertEquals(List(3) { "/drive/v3/files" } + "/drive/v3/about", server.paths)
+            assertEquals("exportFormats", server.queries.last()["fields"])
+            assertTrue(root.listFiles()!!.isEmpty())
         }
     } }
 
@@ -567,7 +606,8 @@ class DriveApiClientTest : RepositoryTestSupport() {
                                 """{"access_token":"acesso-renovado","token_type":"Bearer","expires_in":3600}"""
                             else """{"error":"invalid_grant","error_description":"segredo-remoto"}""")
                         }
-                        check(method == "GET" && uri.path in setOf("/drive/v3/files", "/drive/v3/changes", "/drive/v3/changes/startPageToken"))
+                        check(method == "GET" && uri.path in setOf("/drive/v3/files", "/drive/v3/about",
+                            "/drive/v3/changes", "/drive/v3/changes/startPageToken"))
                         val count = apiCalls.incrementAndGet()
                         authorizations.add(getFirstHeaderValue("Authorization").orEmpty())
                         paths.add(uri.path)

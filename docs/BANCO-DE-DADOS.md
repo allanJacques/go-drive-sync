@@ -144,6 +144,11 @@ remota reinicia os dois inventários na mesma transação da edição. Renomear 
 pasta remota mantendo o ID, pausar e mudar a direção preservam os registros.
 A remoção do mapeamento descarta os vínculos sem acessar arquivos ou o Drive.
 
+Ao comparar raízes locais sobrepostas, `overlappingExports` consulta os caminhos
+de cópias registradas nas pastas compartilhadas. A comparação pode assim evitar
+enviar uma saída gerada por outro mapeamento, inclusive de outra conta. A consulta
+de proteção não fornece os IDs remotos nem modifica o estado de outros vínculos.
+
 ## Exemplo: adicionar uma coluna em uma próxima versão
 
 Depois de aprovar o plano da atividade, criaríamos
