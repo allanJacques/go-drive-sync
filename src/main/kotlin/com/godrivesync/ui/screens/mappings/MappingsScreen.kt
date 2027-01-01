@@ -15,10 +15,14 @@ import com.godrivesync.ui.components.AppPanel
 import com.godrivesync.ui.components.drive.DriveFolderNode
 import com.godrivesync.ui.components.drive.DriveFolderPicker
 import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
+import com.godrivesync.ui.components.local.LocalFolderChooser
+import com.godrivesync.ui.components.local.LocalFolderPicker
+import com.godrivesync.ui.components.local.NativeLocalFolderChooser
 
 /**
  * Desenha os vínculos da conta indicada pelo cabeçalho do App. A rolagem da lista pertence ao painel pai.
  * Os callbacks comunicam intenções da interface. [onSync] recebe conta e vínculo quando há motor disponível.
+ * [localFolderChooser] abre o diálogo nativo da pasta local; os testes injetam uma escolha simulada.
  */
 @Composable
 fun MappingsScreen(
@@ -29,6 +33,7 @@ fun MappingsScreen(
     onSave: (MappingFields) -> Unit,
     onRemove: () -> Unit,
     onSync: ((Int, Int) -> Unit)? = null,
+    localFolderChooser: LocalFolderChooser = NativeLocalFolderChooser,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.items == null) {
@@ -54,7 +59,7 @@ fun MappingsScreen(
 
     // O diálogo existe enquanto o estado o identifica. Fechar remove também os campos lembrados por remember.
     when (val dialog = state.dialog) {
-        is MappingDialog.Form -> MappingForm(dialog.original, state, picker, { onDialog(null) }, onSave)
+        is MappingDialog.Form -> MappingForm(dialog.original, state, picker, localFolderChooser, { onDialog(null) }, onSave)
         is MappingDialog.Remove -> AlertDialog(
             onDismissRequest = { onDialog(null) },
             title = { Text("Remover mapeamento?") },
@@ -102,7 +107,7 @@ private fun MappingCard(mapping: FolderMapping, onDialog: (MappingDialog) -> Uni
 @Composable
 private fun MappingForm(
     original: FolderMapping?, state: MappingsState, picker: DriveFolderPickerViewModel,
-    onCancel: () -> Unit, onSave: (MappingFields) -> Unit,
+    localFolderChooser: LocalFolderChooser, onCancel: () -> Unit, onSave: (MappingFields) -> Unit,
 ) {
     // remember conserva o texto entre teclas e trocas de tema. Nenhuma digitação grava no H2.
     var folder by remember(original) {
@@ -120,8 +125,8 @@ private fun MappingForm(
                 DriveFolderPicker(picker, folder, enabled = !state.busy) { folder = it }
                 OutlinedTextField(folder?.id.orEmpty(), {}, Modifier.fillMaxWidth(), enabled = false,
                     singleLine = true, label = { Text("ID da pasta no Drive") })
-                OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth(), enabled = !state.busy,
-                    singleLine = true, label = { Text("Caminho absoluto da pasta local") })
+                // O mesmo estado path alimenta digitação manual e o retorno do diálogo nativo.
+                LocalFolderPicker(path, { path = it }, enabled = !state.busy, chooser = localFolderChooser)
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },

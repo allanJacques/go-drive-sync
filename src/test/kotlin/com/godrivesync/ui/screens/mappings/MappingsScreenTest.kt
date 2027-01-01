@@ -16,6 +16,7 @@ import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
 import com.godrivesync.drive.api.DriveFileSummary
 import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
+import com.godrivesync.ui.components.local.LocalFolderChooser
 import com.godrivesync.ui.theme.AppStyle
 import com.godrivesync.ui.theme.GoDriveSyncTheme
 import java.io.File
@@ -39,6 +40,15 @@ class MappingsScreenTest {
                 var retries = 0
                 var saved: MappingFields? = null
                 var removals = 0
+                var chosenPath: String? = null
+                var chooserCalls = 0
+                var chooserInitial: String? = null
+                // O seletor nativo é substituído por uma lambda: o teste não abre janela do SO.
+                val localChooser = LocalFolderChooser { initial ->
+                    chooserCalls++
+                    chooserInitial = initial
+                    chosenPath
+                }
                 val ready = MappingsState(5, listOf(first, second))
                 val scope = CoroutineScope(Dispatchers.Unconfined + Job())
                 val projects = DriveFileSummary("proj", "Projetos", "application/vnd.google-apps.folder", parents = listOf("raiz"))
@@ -58,7 +68,8 @@ class MappingsScreenTest {
                     GoDriveSyncTheme(style) {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             MappingsScreen(state.value, picker, { retries++ }, { state.value = state.value.copy(dialog = it) },
-                                { saved = it }, { removals++ }, if (available.value) { account, id -> sync = account to id } else null)
+                                { saved = it }, { removals++ }, if (available.value) { account, id -> sync = account to id } else null,
+                                localChooser)
                         }
                     }
                 }
@@ -125,8 +136,16 @@ class MappingsScreenTest {
                         it.config.getOrNull(SemanticsProperties.EditableText)?.text == "final" &&
                             it.config.contains(SemanticsProperties.Disabled)
                     })
+                    chosenPath = null
+                    click("Escolher pasta local")
+                    assertEquals(1, chooserCalls)
+                    assertEquals("", chooserInitial)
+                    chosenPath = "/tmp/projetos"
+                    click("Escolher pasta local")
+                    assertEquals(2, chooserCalls)
+                    assertEquals("", chooserInitial)
                     click("Salvar")
-                    assertEquals(MappingFields("final", "Relatórios", ""), saved)
+                    assertEquals(MappingFields("final", "Relatórios", "/tmp/projetos"), saved)
                     click("Cancelar")
                     assertNull(state.value.dialog)
                     state.value = ready
@@ -138,6 +157,11 @@ class MappingsScreenTest {
                     assertEquals(5 to 13, sync)
                     click("Editar")
                     assertEquals(MappingDialog.Form(second), state.value.dialog)
+                    // Cancelar o diálogo nativo mantém o caminho salvo que já estava no campo.
+                    chosenPath = null
+                    click("Escolher pasta local")
+                    assertEquals(3, chooserCalls)
+                    assertEquals(second.localFolderPath, chooserInitial)
                     click("Fotos")
                     click("Relatórios")
                     click("Cancelar")
