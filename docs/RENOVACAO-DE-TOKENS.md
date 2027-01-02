@@ -7,13 +7,13 @@ assíncrono do JDK. O esquema H2 e a migração V1 permanecem iguais.
 
 ## Caminho de uma chamada
 
-1. Aguarda o `Mutex` da conta e entra em `Dispatchers.IO`.
+1. Entra em `Dispatchers.IO` sem reservar a conta durante a transferência.
 2. Relê a fotografia do banco e decifra tokens somente em memória.
 3. Constrói uma `Credential` com JSON Desktop, endpoint fixo e relógio UTC.
 4. Entrega um `HttpRequestInitializer` ao bloco da operação.
 5. Antes de enviar Bearer, confere a origem e renova se faltarem até 60 s para expirar.
 6. Se a API responder 401, renova e repete uma vez, desde que a requisição seja reproduzível.
-7. Devolve o resultado materializado; falhas são sanitizadas e a operação libera o lock.
+7. Devolve o resultado materializado ou uma falha sanitizada.
 
 A origem de produção aceita é `https://www.googleapis.com`, utilizada pelo Drive SDK.
 Redirects não são seguidos e tokens não são colocados na URL. O POST de renovação
@@ -46,12 +46,14 @@ Persistência ocorre antes de usar o novo token na API. Se chave/banco falhar, a
 servidor rotacionou o refresh token e a gravação falhou, pode ser necessário autorizar
 novamente depois de corrigir o armazenamento. A transação local não desfaz ações do Google.
 
-Compartilhe **uma instância do manager por serviço/banco**. Seus locks serializam o
-bloco inteiro das operações de uma conta, evitando múltiplas renovações concorrentes
-nessa instância. Contas diferentes podem executar em paralelo. Instâncias distintas
+Compartilhe **uma instância do manager por serviço/banco**. Desde a #23, cada chamada
+tem uma `Credential` própria. Um `ReentrantLock` por conta protege a renovação
+síncrona em IO. Ao adquirir a trava, o manager relê a fotografia salva no H2.
+Se outra chamada já renovou, ele reaproveita o par válido, inclusive após rotação.
+O POST e a persistência ficam na seção crítica. A leitura e o envio de arquivos
+podem prosseguir em paralelo na mesma conta. Instâncias distintas
 continuam protegidas contra sobrescrita pela comparação no H2, mas podem fazer POSTs
 concorrentes e receber `CREDENTIALS_CHANGED`. Não há coordenação distribuída.
-Uma futura estratégia de downloads paralelos deverá rever a granularidade do lock.
 
 ## Contrato para o cliente Drive
 
@@ -60,7 +62,7 @@ Use o inicializador em `Drive.Builder` ou `HttpTransport.createRequestFactory` e
 a chamada completa dentro desse bloco. Consuma e feche respostas/streams antes de
 retornar. Não retenha o inicializador ou devolva uma requisição/stream para executar
 depois. Não substitua interceptores, handlers de erro, limites ou política de origem.
-Não invoque outra operação deste manager dentro do bloco: o Mutex não é reentrante.
+Cada operação do manager deve ter seu próprio bloco e inicializador.
 
 `loadCredentials(id)` continua sendo somente leitura: não renova nem persiste.
 `SavedAccount.isExpired()` também continua apenas consultando o vencimento.
