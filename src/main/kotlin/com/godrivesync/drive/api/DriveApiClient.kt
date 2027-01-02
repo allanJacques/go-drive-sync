@@ -70,7 +70,7 @@ data class DriveFilesPage(
 
 /**
  * Cliente vinculado a uma conta persistida, sem cache de tokens ou dependência da UI.
- * Compartilhe [credentials] com os outros clientes da aplicação para manter o Mutex por conta.
+ * Compartilhe [credentials] com os outros clientes da aplicação para coordenar renovações por conta.
  * Construir este wrapper não faz I/O; cada chamada relê/decifra os tokens atuais no manager.
  * Transporte e raiz alternativos são internos, destinados aos testes locais.
  * @property accountId Identidade local estável; não é uma seleção exclusiva de conta no aplicativo.
@@ -207,7 +207,7 @@ class DriveApiClient internal constructor(
     /**
      * Abre o conteúdo binário de [fileId] para uma única tentativa de download desta conta.
      * [consume] recebe o stream e o tamanho descompactado, quando conhecido. Ele deve ler o
-     * conteúdo dentro da chamada em IO. O cliente libera a resposta e o lock ao terminar.
+     * conteúdo dentro da chamada em IO. O cliente libera a resposta ao terminar.
      */
     internal suspend fun readBinaryFile(fileId: String, consume: (InputStream, Long?) -> Unit) {
         require(fileId.isNotBlank()) { "Informe o ID do arquivo do Drive." }
@@ -217,23 +217,62 @@ class DriveApiClient internal constructor(
         }
     }
 
+    /** Reserva uma identidade antes de enviar o conteúdo, inclusive para subpastas novas. */
+    internal suspend fun reserveId(): String = execute { drive ->
+        drive.files().generateIds().setCount(1).setSpace("drive").execute().ids.single().also {
+            require(it.isNotBlank())
+        }
+    }
+
+    /** Cria uma pasta com identidade previamente persistida para poder retomar uma resposta perdida. */
+    internal suspend fun createFolder(id: String, parent: String, name: String): Unit = execute { drive ->
+        val metadata = DriveFile().setId(id).setParents(listOf(parent)).setName(name).setMimeType(FOLDER_MIME)
+        check(drive.files().create(metadata).setFields("id").execute().id == id)
+    }
+
+    /** Confere a identidade, a versão e a lixeira por ID. Somente HTTP 404 devolve ausência. */
+    internal suspend fun inspectFile(id: String): DriveItem? = execute { drive ->
+        try {
+            val file = drive.files().get(id).setFields("id,name,mimeType,size,modifiedTime,parents,trashed,sha256Checksum")
+                .execute()
+            check(id == "root" || file.id == id)
+            DriveItem(file.toSummary(), checkNotNull(file.trashed), file.sha256Checksum)
+        } catch (failure: GoogleJsonResponseException) {
+            if (failure.statusCode == 404) null else throw failure
+        }
+    }
+
+    /** Move apenas o ID informado para a lixeira. Exige confirmação explícita antes de liberar o vínculo. */
+    internal suspend fun trashFile(id: String): Unit = execute { drive ->
+        val result = drive.files().update(id, DriveFile().setTrashed(true)).setFields("id,trashed").execute()
+        check(result.id == id && result.trashed == true)
+    }
+
     /**
-     * Cria um item na conta usando o stream aberto pelo FileHandler. Em uma sessão retomável,
+     * Cria ou atualiza um binário na conta usando o stream aberto pelo FileHandler. Em uma sessão retomável,
      * [onChunk] recebe o acumulado confirmado pelo Drive. O chamador publica a conclusão só
      * depois que esta função valida o ID. Uma falha incerta nunca reinicia o POST de criação.
      */
-    internal suspend fun createFile(
+    internal suspend fun writeFile(
         name: String,
         parentFolderId: String,
         mime: String,
         input: InputStream,
         total: Long,
+        reservedId: String? = null,
+        updateId: String? = null,
         onChunk: (Long) -> Unit,
     ): String = execute({ request -> configureUploadSession(request, total) }) { drive ->
-        val metadata = DriveFile().setName(name).setParents(listOf(parentFolderId))
+        require(reservedId == null || updateId == null)
         val content = InputStreamContent(mime, input).setLength(total).setCloseInputStream(false)
-        val create = drive.files().create(metadata, content).setFields("id").setDisableGZipContent(true)
-        val uploader = create.mediaHttpUploader
+        // Atualizações mantêm o ID e os pais. Uma criação recuperável usa o ID reservado no H2.
+        val request = if (updateId != null) {
+            drive.files().update(updateId, DriveFile(), content).setFields("id").setDisableGZipContent(true)
+        } else {
+            val metadata = DriveFile().setName(name).setParents(listOf(parentFolderId)).setId(reservedId)
+            drive.files().create(metadata, content).setFields("id").setDisableGZipContent(true)
+        }
+        val uploader = request.mediaHttpUploader
         uploader.isDirectUploadEnabled = total <= DIRECT_UPLOAD_LIMIT
         uploader.chunkSize = UPLOAD_CHUNK_SIZE
         var confirmed = 0L
@@ -251,7 +290,8 @@ class DriveApiClient internal constructor(
                 }
             }
         }
-        create.execute()?.id?.takeIf { it.isNotBlank() }
+        val expectedId = reservedId ?: updateId
+        request.execute()?.id?.takeIf { it.isNotBlank() && (expectedId == null || it == expectedId) }
             ?: throw CredentialException(CredentialFailure.INVALID_RESPONSE, "O Drive não informou o ID do arquivo enviado.")
     }
 
@@ -280,7 +320,7 @@ class DriveApiClient internal constructor(
     /** Consulta as conversões da conta no Drive, incluindo tipos de saída ainda desconhecidos pelo aplicativo. */
     suspend fun listExportFormats(): DriveExportCatalog = execute { drive -> readExportCatalog(drive) }
 
-    /** Materializa a resposta dentro do lock da conta. Um campo ausente indica resposta inválida. */
+    /** Materializa a resposta dentro da chamada autenticada. Um campo ausente indica resposta inválida. */
     private fun readExportCatalog(drive: Drive): DriveExportCatalog {
         val raw = try {
             drive.about().get().setFields("exportFormats").execute().exportFormats
@@ -318,7 +358,7 @@ class DriveApiClient internal constructor(
 
     /**
      * Traduz recusas específicas do Drive sem expor o JSON remoto. Se a conversão foi recusada,
-     * consulta as capacidades novamente sob o mesmo lock. Um erro de rede nessa consulta deixa
+     * consulta as capacidades novamente na mesma operação. Um erro de rede nessa consulta deixa
      * o catálogo desconhecido e preserva a recusa original para o histórico.
      */
     private fun exportRejection(
@@ -357,7 +397,7 @@ class DriveApiClient internal constructor(
     /**
      * Compartilha a leitura autenticada de mídia inteira entre download e exportação. [open] fornece
      * a resposta e um tamanho conhecido opcional. [classifyRejection] pode traduzir erros da operação
-     * antes da sanitização do manager. O stream é consumido e fechado dentro do bloqueio da conta.
+     * antes da sanitização do manager. O stream é consumido e fechado na chamada autenticada.
      */
     private suspend fun readMedia(
         consume: (InputStream, Long?) -> Unit,
@@ -418,7 +458,7 @@ class DriveApiClient internal constructor(
 
     /**
      * Lê uma página autenticada com o filtro [query] e a projeção [fileFields]. Converte os
-     * dados do SDK em valores Kotlin na corrotina de IO e libera o bloqueio da conta a cada página.
+     * dados do SDK em valores Kotlin na corrotina de IO a cada página.
      */
     private suspend fun readFilesPage(query: String, fileFields: String, pageSize: Int, pageToken: String?): DriveFilesPage =
         execute { drive ->
@@ -441,7 +481,7 @@ class DriveApiClient internal constructor(
         }
 
     /**
-     * Constrói e utiliza Drive dentro do lock/escopo de credenciais, sem expor serviço ou initializer.
+     * Constrói e utiliza Drive no escopo de credenciais, sem expor serviço ou initializer.
      * Toda futura operação deve consumir respostas/streams aqui e devolver somente dados prontos.
      * A configuração opcional de mídia complementa o inicializador do manager para a sessão de upload.
      */
@@ -468,3 +508,6 @@ internal fun DriveFile.toSummary(): DriveFileSummary {
     return DriveFileSummary(id, name, mimeType, getSize(), modifiedTime?.let { Instant.ofEpochMilli(it.value) },
         parents.orEmpty().toList())
 }
+
+/** Metadados usados ao revalidar uma operação. O resumo de conteúdo é opcional na API do Drive. */
+internal data class DriveItem(val file: DriveFileSummary, val trashed: Boolean, val sha256: String?)

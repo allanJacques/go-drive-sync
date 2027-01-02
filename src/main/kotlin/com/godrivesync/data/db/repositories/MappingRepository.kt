@@ -3,6 +3,7 @@ package com.godrivesync.data.db.repositories
 import com.godrivesync.data.db.tables.ExportedFilesTable
 import com.godrivesync.data.db.tables.FolderMappingsTable
 import com.godrivesync.data.db.tables.SyncedFilesTable
+import com.godrivesync.data.db.tables.PendingSyncTable
 import com.godrivesync.data.db.tables.SyncHistoryTable
 import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
@@ -106,12 +107,13 @@ class MappingRepository(private val database: Database) {
     /**
      * Trocar uma das raízes inicia outro inventário. Uma ausência na nova pasta jamais comprova
      * uma exclusão na antiga. A transação da edição preserva arquivos, histórico e simples mudanças
-     * de nome, pausa ou direção. A exclusão do mapeamento em si usa as FKs em cascata da V3.
+     * de nome, pausa ou direção. A exclusão do mapeamento em si usa as FKs em cascata da V3 e V4.
      */
     private fun clearIfRootsChanged(existing: ResultRow, driveId: String, path: String) {
         if (existing[FolderMappingsTable.driveFolderId] == driveId &&
             existing[FolderMappingsTable.localFolderPath] == path) return
         val id = existing[FolderMappingsTable.id]
+        PendingSyncTable.deleteWhere { mappingId eq id }
         SyncedFilesTable.deleteWhere { mappingId eq id }
         ExportedFilesTable.deleteWhere { mappingId eq id }
     }

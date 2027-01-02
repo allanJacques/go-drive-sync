@@ -185,7 +185,7 @@ a estabilidade dos dados; não congela objetos mutáveis automaticamente.
 
 O PNG é carregado com remember. Os vetores e paletas são criados uma vez. O pincel
 do fundo usa drawWithCache e não há animação ou blur contínuo. Isso reduz trabalho
-repetido, mas não substitui medições com dados reais quando a sincronização existir.
+repetido, mas não substitui medições com dados reais durante a sincronização.
 
 ## Build e limites atuais
 
@@ -206,8 +206,8 @@ Os testes em `src/test/kotlin/com/godrivesync/data/db/repositories/` verificam o
 contratos de CRUD, filtros, rollback, concorrência e limpeza. O OAuthManager da
 issue #7 já realiza autorização pelo navegador, validada separadamente com
 `./gradlew oauthLogin`; testes em `drive/auth/` usam HTTP local e dados fictícios.
-Login nas telas está conectado na issue #10; sincronização e histórico real na UI
-continuam futuros. Os testes do banco não validam a interface; `LoginScreenTest`
+Login e sincronização manual estão conectados nas issues #10 e #23.
+O histórico será ligado nas #28 e #29. Os testes do banco não validam a interface; `LoginScreenTest`
 renderiza a UI em superfície raster e verifica ações semânticas, sem Google real.
 `test NO-SOURCE`, se aparecer em outra configuração, significa que o Gradle não
 encontrou testes para executar; não equivale a testes aprovados.
@@ -258,9 +258,9 @@ Java que executa o trabalho de um `SwingWorker`. Ele move SDK síncrono/JDBC par
 o chamador da UI inicia uma corrotina por evento e publica o resultado no estado
 observável. Não use `runBlocking`, nem execute a operação no corpo do composable.
 
-Um `Mutex` por conta permite aguardar sem bloquear a thread gráfica e serializa os
-blocos dessa conta, inclusive a chamada HTTP. Compartilhe uma instância do manager
-por banco/serviço; contas diferentes não disputam esse lock. `remember` pode manter
+Um `ReentrantLock` por conta coordena a renovação dentro do callback síncrono do SDK
+em IO. A fila da #23 pode transferir vários arquivos ao mesmo tempo com a mesma conta.
+Compartilhe uma instância do manager por banco ou serviço. `remember` pode manter
 uma referência no dono apropriado da aplicação, mas não substitui o H2 nem deve criar
 outro manager a cada tela. `Main` compartilha o manager com a UI da issue #10.
 
@@ -351,3 +351,22 @@ Java `Drive` é construído e usado dentro do escopo autenticado em IO. Como no
 `SwingWorker`, o chamador recebe o resultado, sem carregar conexões para a UI.
 O wrapper não é estado observável; a futura tela publicará as páginas no seu
 ViewModel. Veja [Cliente Drive](CLIENTE-DRIVE.md) para paginação e diagnóstico.
+
+## Sincronização manual e progresso (issue #23)
+
+O clique no cartão chama `ManualSync.start`. Como no `actionPerformed` de um botão
+Swing, o callback deve retornar rapidamente. A janela guarda o modelo com `remember`
+e inicia a tarefa no seu `CoroutineScope`. Mudar o tema ou sair de Mapeamentos só
+recompõe a interface. Fechar a janela cancela as corrotinas filhas.
+
+`SyncEngine.synchronize` muda para `Dispatchers.IO`. Em `coroutineScope`, cada
+`async` retira o próximo item da fila. `awaitAll` suspende a espera até todos os
+consumidores terminarem. Cada um produz um `SyncEvent` e atualiza os contadores
+atomicamente. `CancellationException` sobe até o chamador para interromper a rodada.
+
+O `StateFlow` equivale a consultar o valor atual de um modelo de progresso. Um
+observador lento pode receber só a fotografia mais nova. Para acompanhar cada
+resultado durante a execução, o motor também oferece `events` como `SharedFlow`.
+O coletor de progresso de `ManualSync` atualiza o estado observável no contexto da
+janela. O Compose redesenha `SyncStatus` com a fração atual, sem chamar setters de
+componentes nem agendar manualmente um `SwingUtilities.invokeLater`.

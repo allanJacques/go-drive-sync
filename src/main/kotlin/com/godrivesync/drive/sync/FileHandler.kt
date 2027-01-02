@@ -4,6 +4,7 @@ import com.godrivesync.drive.api.DriveApiClient
 import com.godrivesync.drive.api.DriveExportCatalog
 import com.godrivesync.drive.api.DriveExportException
 import com.godrivesync.drive.api.DriveExportFailure
+import com.godrivesync.drive.api.DriveExportFormat
 import com.godrivesync.drive.api.DriveExportStage
 import com.godrivesync.drive.api.GoogleDocumentType
 import com.godrivesync.drive.auth.CredentialException
@@ -35,7 +36,7 @@ class FileHandler internal constructor(
     private val client: DriveApiClient,
     private val waitBeforeRetry: suspend (Long) -> Unit,
 ) {
-    /** Usa uma espera suspensa e cancelável entre tentativas, liberando a thread e o lock da conta. */
+    /** Usa uma espera suspensa e cancelável entre tentativas, liberando a thread. */
     constructor(client: DriveApiClient) : this(client, { delay(it) })
 
     /**
@@ -47,6 +48,12 @@ class FileHandler internal constructor(
         localPath: Path,
         parentFolderId: String,
         onProgress: (bytesSent: Long, totalBytes: Long) -> Unit,
+    ): String = send(localPath, parentFolderId, null, null, onProgress)
+
+    /** Envia a versão local para o ID reservado ou atualiza o ID existente, preservando o envio em blocos. */
+    internal suspend fun send(
+        localPath: Path, parentFolderId: String, reservedId: String?, updateId: String?,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): String {
         require(parentFolderId.isNotBlank()) { "Informe o ID da pasta do Drive." }
         return withContext(Dispatchers.IO) {
@@ -58,8 +65,8 @@ class FileHandler internal constructor(
             Files.newByteChannel(localPath).use { channel ->
                 val total = channel.size()
                 onProgress(0, total)
-                val id = client.createFile(localPath.fileName.toString(), parentFolderId, mime,
-                    Channels.newInputStream(channel), total) { confirmed -> onProgress(confirmed, total) }
+                val id = client.writeFile(localPath.fileName.toString(), parentFolderId, mime,
+                    Channels.newInputStream(channel), total, reservedId, updateId) { confirmed -> onProgress(confirmed, total) }
                 if (total > 0) onProgress(total, total)
                 id
             }
@@ -109,10 +116,22 @@ class FileHandler internal constructor(
         return publishFile(target, { _, _ -> }) { consume -> client.readExportedFile(fileId, type, format, consume) }
     }
 
+    /**
+     * Usa o caminho exato já reservado pelo planejador e o formato verificado no catálogo da rodada.
+     * [beforeMove] recebe o temporário completo, ainda antes da publicação, para validar o destino.
+     */
+    internal suspend fun receive(
+        destination: Path, id: String, sourceMime: String, exportMime: String?, beforeMove: suspend (Path) -> Unit,
+    ) = publishFile(destination, { _, _ -> }, beforeMove) { consume ->
+        if (exportMime == null) client.readBinaryFile(id, consume)
+        else client.readExportedFile(id, GoogleDocumentType.fromMimeType(sourceMime), DriveExportFormat(exportMime), consume)
+    }
+
     /** Prepara a pasta e publica o temporário só após [read] concluir a transferência inteira em IO. */
     private suspend fun publishFile(
         destinationPath: Path,
         onProgress: (Long, Long?) -> Unit,
+        beforeMove: suspend (Path) -> Unit = {},
         read: suspend ((InputStream, Long?) -> Unit) -> Unit,
     ): Path {
         val destination = destinationPath.toAbsolutePath()
@@ -124,6 +143,8 @@ class FileHandler internal constructor(
             try {
                 downloadToTemporary(temporary, onProgress, read)
                 currentCoroutineContext().ensureActive()
+                // A fila revalida a versão e registra a intenção antes da troca atômica.
+                beforeMove(temporary)
                 Files.move(temporary, destination, ATOMIC_MOVE, REPLACE_EXISTING)
             } finally {
                 Files.deleteIfExists(temporary)

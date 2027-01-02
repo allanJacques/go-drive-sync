@@ -27,6 +27,7 @@ import com.godrivesync.ui.components.local.NativeLocalFolderChooser
 /**
  * Desenha os vínculos da conta indicada pelo cabeçalho do App. A rolagem da lista pertence ao painel pai.
  * Os callbacks comunicam intenções da interface. [onSync] recebe conta e vínculo quando há motor disponível.
+ * [syncBusy] evita iniciar outra rodada. [syncMappingId] bloqueia edição e remoção do vínculo em uso.
  * [localFolderChooser] abre o diálogo nativo da pasta local; os testes injetam uma escolha simulada.
  */
 @Composable
@@ -39,6 +40,8 @@ fun MappingsScreen(
     onRemove: () -> Unit,
     onSync: ((Int, Int) -> Unit)? = null,
     localFolderChooser: LocalFolderChooser = NativeLocalFolderChooser,
+    syncBusy: Boolean = false,
+    syncMappingId: Int? = null,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.items == null) {
@@ -57,7 +60,10 @@ fun MappingsScreen(
                     style = MaterialTheme.typography.bodySmall)
             }
             state.items.forEach { mapping ->
-                key(mapping.id) { MappingCard(mapping, onDialog, onSync) }
+                key(mapping.id) {
+                    MappingCard(mapping, onDialog, onSync, syncBusy || state.busy,
+                        syncBusy && mapping.id == syncMappingId)
+                }
             }
         }
     }
@@ -90,17 +96,22 @@ fun MappingsScreen(
 
 /** Agrupa origem, destino e ações do vínculo; FlowRow quebra a linha de botões nas janelas menores. */
 @Composable
-private fun MappingCard(mapping: FolderMapping, onDialog: (MappingDialog) -> Unit, onSync: ((Int, Int) -> Unit)?) {
+private fun MappingCard(
+    mapping: FolderMapping, onDialog: (MappingDialog) -> Unit, onSync: ((Int, Int) -> Unit)?,
+    busy: Boolean, syncing: Boolean,
+) {
     AppPanel(Modifier.fillMaxWidth(), inset = true, spacing = 6.dp) {
         Text(mapping.driveFolderName, style = MaterialTheme.typography.titleMedium)
         Text("→ " + mapping.localFolderPath)
         val direction = mapping.syncDirection.label
         Text(if (mapping.enabled) direction else "$direction · Pausado", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton({ onDialog(MappingDialog.Form(mapping)) }) { Text("Editar") }
-            TextButton({ onDialog(MappingDialog.Remove(mapping)) }) { Text("✕ Remover") }
+            OutlinedButton({ onDialog(MappingDialog.Form(mapping)) }, enabled = !syncing) { Text("Editar") }
+            TextButton({ onDialog(MappingDialog.Remove(mapping)) }, enabled = !syncing) { Text("✕ Remover") }
             OutlinedButton(onClick = { onSync?.invoke(mapping.accountId, requireNotNull(mapping.id)) },
-                enabled = onSync != null && mapping.id != null) { Text("Sincronizar agora") }
+                enabled = !busy && mapping.enabled && onSync != null && mapping.id != null) {
+                Text(if (syncing) "Sincronizando…" else "Sincronizar agora")
+            }
         }
     }
 }

@@ -17,8 +17,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.URI
@@ -26,6 +24,8 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Categorias que permitem decidir entre novo login, correção local e tentativa posterior, sem ler texto remoto. */
 enum class CredentialFailure {
@@ -38,8 +38,8 @@ class CredentialException(val reason: CredentialFailure, message: String, val st
 
 /**
  * Executa operações do SDK com credenciais renováveis da conta, fora da thread gráfica.
- * Compartilhar uma instância por serviço/banco: o Mutex por ID serializa operações da mesma conta;
- * contas diferentes continuam independentes. Cada operação relê o banco, sem cache de tokens duradouro.
+ * Compartilhar uma instância por serviço/banco: a trava por ID coordena somente a renovação.
+ * Transferências podem avançar em paralelo. Cada operação relê o banco, sem cache de tokens duradouro.
  * A comparação na persistência também protege contra novos logins e outras instâncias do manager.
  * Não inicia navegador: REAUTHORIZATION_REQUIRED é entregue ao dono do fluxo de login.
  */
@@ -58,7 +58,7 @@ class AccountCredentialManager internal constructor(
     )
 
     /** Locks guardam somente IDs, nunca credenciais; vivem enquanto este manager estiver em uso. */
-    private val accountLocks = ConcurrentHashMap<Int, Mutex>()
+    private val accountLocks = ConcurrentHashMap<Int, ReentrantLock>()
 
     /**
      * [operation] recebe o inicializador para Drive.Builder ou uma HttpRequestFactory.
@@ -69,52 +69,50 @@ class AccountCredentialManager internal constructor(
      * interrupção imediata. Cancelar depois do commit não desfaz a renovação persistida.
      */
     suspend fun <T> execute(accountId: Int, operation: (HttpRequestInitializer) -> T): T =
-        accountLocks.computeIfAbsent(accountId) { Mutex() }.withLock {
-            withContext(Dispatchers.IO) {
-                val context = currentCoroutineContext()
-                try {
-                    context.ensureActive()
-                    val snapshot = accounts.loadSnapshot(accountId) ?: throw CredentialException(
-                        CredentialFailure.ACCOUNT_NOT_FOUND, "A conta não está mais salva neste aplicativo.")
-                    val credential = renewableCredential(snapshot) { context.ensureActive() }
-                    val initializer = HttpRequestInitializer { request ->
-                        configureRequest(request)
-                        // Somente a origem da Drive API recebe Bearer. Redirects permanecem desativados.
-                        request.interceptor = com.google.api.client.http.HttpExecuteInterceptor {
-                            context.ensureActive()
-                            requireTrustedOrigin(it.url)
-                            credential.intercept(it)
-                        }
-                        var retried = false
-                        request.unsuccessfulResponseHandler = com.google.api.client.http.HttpUnsuccessfulResponseHandler { _, response, supportsRetry ->
-                            context.ensureActive()
-                            // O SDK só pode repetir conteúdo reproduzível. Um segundo 401 encerra a chamada.
-                            if (response.statusCode != 401 || !supportsRetry || retried) false
-                            else {
-                                retried = true
-                                credential.refreshToken()
-                            }
+        withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            try {
+                context.ensureActive()
+                val snapshot = accounts.loadSnapshot(accountId) ?: throw CredentialException(
+                    CredentialFailure.ACCOUNT_NOT_FOUND, "A conta não está mais salva neste aplicativo.")
+                val credential = renewableCredential(snapshot) { context.ensureActive() }
+                val initializer = HttpRequestInitializer { request ->
+                    configureRequest(request)
+                    // Somente a origem da Drive API recebe Bearer. Redirects permanecem desativados.
+                    request.interceptor = com.google.api.client.http.HttpExecuteInterceptor {
+                        context.ensureActive()
+                        requireTrustedOrigin(it.url)
+                        credential.intercept(it)
+                    }
+                    var retried = false
+                    request.unsuccessfulResponseHandler = com.google.api.client.http.HttpUnsuccessfulResponseHandler { _, response, supportsRetry ->
+                        context.ensureActive()
+                        // O SDK só pode repetir conteúdo reproduzível. Um segundo 401 encerra a chamada.
+                        if (response.statusCode != 401 || !supportsRetry || retried) false
+                        else {
+                            retried = true
+                            credential.refreshToken()
                         }
                     }
-                    operation(initializer).also { context.ensureActive() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: CredentialException) {
-                    throw failure
-                } catch (failure: OAuthException) {
-                    throw failure
-                } catch (failure: TokenProtectionException) {
-                    throw failure
-                } catch (failure: AccountAuthorizationException) {
-                    throw failure
-                } catch (failure: HttpResponseException) {
-                    throw CredentialException(CredentialFailure.API_REJECTED,
-                        "A API recusou a operação (HTTP ${failure.statusCode}).", failure.statusCode)
-                } catch (_: Exception) {
-                    context.ensureActive()
-                    throw CredentialException(CredentialFailure.TEMPORARY,
-                        "Não foi possível concluir a operação. Tente novamente mais tarde.")
                 }
+                operation(initializer).also { context.ensureActive() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: CredentialException) {
+                throw failure
+            } catch (failure: OAuthException) {
+                throw failure
+            } catch (failure: TokenProtectionException) {
+                throw failure
+            } catch (failure: AccountAuthorizationException) {
+                throw failure
+            } catch (failure: HttpResponseException) {
+                throw CredentialException(CredentialFailure.API_REJECTED,
+                    "A API recusou a operação (HTTP ${failure.statusCode}).", failure.statusCode)
+            } catch (_: Exception) {
+                context.ensureActive()
+                throw CredentialException(CredentialFailure.TEMPORARY,
+                    "Não foi possível concluir a operação. Tente novamente mais tarde.")
             }
         }
 
@@ -148,6 +146,32 @@ class AccountCredentialManager internal constructor(
 
             /** Troca via SDK, valida a resposta e grava com comparação otimista; jamais inclui erros remotos. */
             override fun executeRefreshToken(): TokenResponse {
+                // O SDK chama este método síncrono em IO. A trava Java cobre a releitura e o POST
+                // de renovação, jamais a transferência. Cada chamada continua com seu próprio Credential.
+                val id = checkNotNull(snapshot.account.id)
+                return accountLocks.computeIfAbsent(id) { ReentrantLock() }.withLock {
+                    checkActive()
+                    val current = accounts.loadSnapshot(id) ?: throw CredentialException(
+                        CredentialFailure.ACCOUNT_NOT_FOUND, "A conta não está mais salva neste aplicativo.")
+                    if (current.account.accessToken != snapshot.account.accessToken) {
+                        // Outra transferência já renovou. Reutilizar a versão persistida também
+                        // evita enviar um refresh token antigo após a rotação do par.
+                        val tokens = current.credentials
+                        snapshot = current
+                        if (tokens.expiresAt.isAfter(timeSource.instant())) {
+                            refreshed = true
+                            return@withLock TokenResponse().setAccessToken(tokens.accessToken)
+                                .setRefreshToken(tokens.refreshToken).setTokenType("Bearer")
+                                .setExpiresInSeconds(tokens.expiresAt.epochSecond - timeSource.instant().epochSecond)
+                        }
+                        refreshToken = tokens.refreshToken
+                    }
+                    renewAndSave()
+                }
+            }
+
+            /** Renova dentro da seção crítica. Se um login vencer a corrida, a gravação otimista falha. */
+            private fun renewAndSave(): TokenResponse {
                 checkActive()
                 val startedAt = timeSource.instant()
                 val response = try {

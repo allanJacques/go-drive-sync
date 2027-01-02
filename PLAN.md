@@ -1,7 +1,7 @@
 # Go Drive Sync — Plano do Projeto
 
 > **Status:** Rascunho / Planejamento
-> **Última atualização:** 2027-01-01
+> **Última atualização:** 2027-01-02
 > **Aviso:** Este documento é um rascunho. Decisões podem ser revistas durante a implementação.
 
 ---
@@ -107,6 +107,12 @@ distingue ainda o MIME de cada saída. Ambas registram o caminho relativo, o tam
 local e os instantes local e remoto confirmados. O mapeamento determina a conta.
 A limpeza do histórico preserva esses dados. [Contrato de persistência](docs/BANCO-DE-DADOS.md#estado-confirmado-dos-arquivos)
 
+### 3.5 Operações pendentes (V4)
+
+`pending_sync` guarda a identidade e a versão de cada operação recuperável por
+mapeamento e caminho. Uma criação reservada mantém o mesmo ID se o Drive aceitar
+o envio e a resposta se perder. [Recuperação da fila](docs/BANCO-DE-DADOS.md#recuperação-de-operações-pendentes)
+
 ## 4. Layout e Telas
 
 ### Navegação
@@ -149,7 +155,7 @@ Não existe uma conta ativa exclusiva: o contexto visual de uma conta não limit
 - Reabertura: restaura todas as contas locais e abre Dashboard antes de aguardar rede.
 - "Adicionar conta Google" autoriza e salva; "Reconectar" recupera uma autorização inválida por ação explícita.
 - "Ver mapeamentos" escolhe apenas o contexto visual, sem desativar as outras contas.
-- Motor futuro (#23/#24): retomar automaticamente os mapeamentos habilitados de todas as contas,
+- Agendamento futuro (#24): retomar automaticamente os mapeamentos habilitados de todas as contas,
   com concorrência limitada e falhas isoladas. Conta padrão é preferência visual, não exclusividade.
 - Fluxo OAuth: servidor loopback (preferencialmente 127.0.0.1, porta disponível) → abre navegador → captura código → troca por tokens → salva no banco
 
@@ -182,8 +188,8 @@ setas e do carregamento do catálogo em segundo plano. Cada conta tem um cache e
 A #20 integra o seletor de pasta local com diálogo nativo (`JFileChooser` com
 `DIRECTORIES_ONLY`), mantendo a digitação manual e o caminho atual quando o usuário cancela.
 Na #21, o formulário permite escolher **Bidirecional** (padrão) ou **Somente download**
-na criação e na edição. O cartão mostra a direção salva. O motor da #23 executará
-as transferências. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
+na criação e na edição. O cartão mostra a direção salva. Na #23, **Sincronizar agora** executa
+as transferências do vínculo escolhido. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
 
 ### 4.3 Dashboard
 
@@ -414,18 +420,24 @@ novo como exclusão e criação. A exclusão exige que uma sincronização anter
 tenha confirmado `A.pdf` nos dois lados. A comparação dispensa inferir identidade
 por identificador local, evento de renomeação ou conteúdo idêntico.
 
-A #23 removerá o item antigo pelo ID remoto confirmado e fará upload de `B.pdf`
+A #23 envia o item antigo à lixeira pelo ID remoto confirmado e faz upload de `B.pdf`
 como novo item, com outro `fileId`. A retomada após falha parcial deve evitar
 duplicatas. A #24 verificará as mudanças locais mesmo após reinício e com
 `changes.list` vazio. Alterações concorrentes seguem a política de conflitos da #25.
 O efeito dessa regra no Drive se limita a arquivos binários em mapeamentos bidirecionais.
 
 Para originais nativos, a #22 acompanha cada saída por conta, mapeamento, ID do
-Drive e formato. A #23 executará uma operação por saída. Ao sincronizar um arquivo,
-o motor atualizará os formatos marcados e removerá as cópias geradas dos formatos
+Drive e formato. A #23 executa uma operação por saída. Ao sincronizar um arquivo,
+o motor atualiza os formatos marcados e remove as cópias geradas dos formatos
 desmarcados. A #24 aplicará alterações de preferência mesmo com o original inalterado.
 Uma recusa do Drive preserva a última cópia íntegra. A #28 gravará a falha por
 formato no H2 e a #29 a apresentará no histórico.
+
+A #23 acrescenta `SyncEngine.synchronize`. A janela dispara uma rodada manual
+por mapeamento habilitado. `SyncQueue` distribui os itens entre até três consumidores
+por padrão, e `SyncExecutor` revalida os destinos antes da escrita. O rodapé observa
+o progresso e oferece cancelamento. A recuperação da V4 precede a próxima comparação.
+[Execução, eventos e cancelamento](docs/CLIENTE-DRIVE.md#executar-a-fila)
 
 ### 5.3 Lógica de Download por Tipo de Arquivo
 
@@ -521,7 +533,7 @@ continua sem banco. A issue #10 conecta esse serviço à interface. Testes usam 
 recuperados pelo serviço. Cada operação executa em IO, lê as credenciais atuais e
 recebe um `HttpRequestInitializer` para o SDK. Renova antes do vencimento (margem de
 60 s) e repete uma chamada HTTP 401 no máximo uma vez, se o conteúdo for reproduzível.
-O manager compartilhado serializa operações por conta; contas distintas são independentes.
+Desde a #23, o manager compartilhado serializa somente a renovação de cada conta.
 
 O novo token só é usado após persistência criptografada. A comparação transacional
 com a fotografia original impede sobrescrever um login posterior ou recriar conta
@@ -552,7 +564,7 @@ As fotos usam HTTPS público dos hosts Google de imagem, sem Bearer ou redirects
 Falhas temporárias não abrem navegador, não apagam contas e não impedem as outras verificações.
 `REAUTHORIZATION_REQUIRED` oferece Reconectar, exigindo a mesma identidade Google.
 Cancelar OAuth reconcilia a lista local caso um commit já tenha ocorrido; fechar a janela cancela o scope.
-A execução e o agendamento ficam nas #23 e #24. A bandeja está prevista na #32 e as preferências de execução na #30.
+A #23 executa a sincronização manual. O agendamento pertence à #24. A bandeja está prevista na #32 e as preferências de execução na #30.
 Guia de uso, limites e validação: [Conexão de contas](docs/LOGIN-E-CONTAS.md).
 
 ### Gerenciamento de contas (issue #11)
@@ -615,7 +627,10 @@ instância única nem habilita `AUTO_SERVER`.
 | Baixar arquivo | `GET /files/{id}?alt=media` | Download de arquivo binário |
 | Consultar formatos de exportação | `GET /about?fields=exportFormats` | Lista os MIME de saída por tipo de origem para a conta |
 | Exportar arquivo nativo | `GET /files/{id}/export?mimeType=...` | Converte Docs/Sheets/Slides |
-| Enviar arquivo | `POST /files` com upload resumable | Upload com retomada |
+| Reservar ID | `GET /files/generateIds` | Reutilizar a identidade em novas tentativas |
+| Consultar por ID | `GET /files/{id}` | Conferir versão, pasta, conteúdo e lixeira |
+| Enviar arquivo | `POST /files` ou `PATCH /files/{id}` | Criar ou atualizar com envio direto ou retomável |
+| Mover para a lixeira | `PATCH /files/{id}` com `trashed=true` | Retirar apenas o item confirmado |
 | Detectar mudanças | `GET /changes?pageToken=...` | Sincronização incremental |
 | Informações da conta | `GET /about?fields=storageQuota` | Espaço usado/disponível |
 | Criar pasta | `POST /files` com mimeType folder | Para uploads que precisam de pasta nova |
@@ -666,6 +681,7 @@ O endpoint `changes.watch` exige uma URL pública com HTTPS (webhook) para receb
 | 2026-11-17 | Informar banco ocupado antes de encerrar; adiar decisões de concorrência para #47/M8 | Explicar a falha de abertura ao usuário sem alterar agora o modo do H2 ou a política de instâncias |
 | 2026-11-25 | Tratar a renomeação local de binário como exclusão e criação no Drive em mapeamentos bidirecionais (#22–#24) | Um nome novo no computador pode corresponder a outro arquivo, inclusive com conteúdo idêntico ao anterior. |
 | 2027-01-01 | Manter `synced_files` e `exported_files` no H2 por mapeamento (#22) | Distinguir primeira leitura de exclusão local após reinício e preservar a versão de cada formato mesmo ao limpar o histórico. |
+| 2027-01-02 | Reservar IDs e persistir intenções antes de efeitos externos na #23 | Recuperar transferências interrompidas sem duplicar arquivos nem depender do histórico. |
 
 ---
 

@@ -14,6 +14,9 @@ import androidx.compose.ui.window.rememberWindowState
 import com.godrivesync.data.db.repositories.AccountRepository
 import com.godrivesync.data.db.repositories.MappingRepository
 import com.godrivesync.data.preferences.AppearancePreferences
+import com.godrivesync.data.db.repositories.SyncStateRepository
+import com.godrivesync.drive.sync.SyncEngine
+import com.godrivesync.ui.screens.sync.ManualSync
 import com.godrivesync.drive.auth.AccountAuthorizationService
 import com.godrivesync.drive.auth.AccountCredentialManager
 import com.godrivesync.drive.auth.GoogleAccountProfileClient
@@ -44,7 +47,7 @@ fun main() {
     // O esquema fica pronto na thread de entrada, antes do ciclo de eventos da UI.
     // Isso evita I/O durante recomposições e impede abrir uma interface sem banco válido.
     val database = initializeDesktopDatabase() ?: exitProcess(1)
-    // Uma instância compartilhada preserva a exclusão mútua por conta durante toda a janela.
+    // Uma instância compartilhada coordena a renovação por conta durante toda a janela.
     // Construir serviços não abre o navegador nem consulta a rede; isso ocorre por eventos/efeitos.
     val accountRepository = AccountRepository(database)
     val authorization = AccountAuthorizationService(accountRepository)
@@ -59,6 +62,13 @@ fun main() {
         val uiScope = rememberCoroutineScope()
         val login = remember { LoginViewModel(loginAccounts, uiScope) }
         val mappings = remember { MappingsViewModel(mappingRepository, uiScope) }
+        // A sincronização pertence à janela. Mudar a tela ou o tema não dispara outra rodada.
+        val sync = remember {
+            val state = SyncStateRepository(database)
+            ManualSync(uiScope) { account ->
+                SyncEngine(DriveApiClient.fromSavedAccount(account, credentials), mappingRepository, state)
+            }
+        }
         // O cache acompanha a janela. Cada cliente usa a mesma renovação de credenciais do login.
         val folders = remember {
             DriveFolderTreeCache { account ->
@@ -108,7 +118,7 @@ fun main() {
             // Esta propriedade pertence à janela AWT subjacente, não ao layout Compose.
             LaunchedEffect(Unit) { window.minimumSize = Dimension(900, 640) }
             // O estado fica no pai; as funções passadas abaixo são callbacks dos filhos.
-            App(style, { style = it }, login, accounts, mappings, folders, icon, themeSaveFailed, { saveRevision++ })
+            App(style, { style = it }, login, accounts, mappings, folders, icon, themeSaveFailed, { saveRevision++ }, sync)
         }
     }
 }

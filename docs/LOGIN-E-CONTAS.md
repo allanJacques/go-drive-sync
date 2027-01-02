@@ -29,10 +29,9 @@ Dashboard. A preferência de conta padrão não restringe a lista recuperada.
 ## Contrato multi-conta
 
 Não existe botão Entrar nem conta ativa exclusiva. Selecionar uma conta é somente
-uma escolha de visualização/configuração. A decisão aprovada para o motor das
-issues #23/#24 é retomar todos os mapeamentos habilitados automaticamente, com
-limite de concorrência e isolamento de falhas. Esta entrega prepara a interface;
-não inicia transferências nem cria o motor de sincronização.
+uma escolha de visualização/configuração. Na #23, **Sincronizar agora** inicia a rodada do
+mapeamento escolhido. A #24 retomará automaticamente os vínculos habilitados de
+todas as contas com limite de concorrência e isolamento de falhas.
 
 Fechar a janela ainda encerra o aplicativo. Fechar para bandeja é a issue #32;
 intervalo e iniciar com o sistema pertencem à #30. A saída local e a preferência
