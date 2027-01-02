@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 /**
  * Exercita instalação, adoção do esquema anterior e atualizações versionadas com H2 em disco.
- * Os scripts V3 ficam apenas no classpath de testes; nenhum campo fictício chega à distribuição.
+ * Os scripts V4 ficam apenas no classpath de testes; nenhum campo fictício chega à distribuição.
  * Fixtures usam dados inventados e bancos isolados, sem ler o arquivo pessoal do aplicativo.
  */
 class DatabaseMigrationTest {
@@ -32,7 +32,7 @@ class DatabaseMigrationTest {
         initializeAndClose(url)
         initializeAndClose(url)
         withConnection(url) { connection ->
-            assertEquals(listOf(listOf("1", "SQL", "TRUE"), listOf("2", "SQL", "TRUE")), query(connection,
+            assertEquals(listOf(listOf("1", "SQL", "TRUE"), listOf("2", "SQL", "TRUE"), listOf("3", "SQL", "TRUE")), query(connection,
                 """SELECT "version", "type", "success" FROM "flyway_schema_history" WHERE "version" IS NOT NULL ORDER BY "installed_rank""""))
             assertNotNull(query(connection, """SELECT "checksum" FROM "flyway_schema_history" WHERE "version" = '1'""").single().single())
         }
@@ -46,7 +46,7 @@ class DatabaseMigrationTest {
         initializeAndClose(url)
         initializeAndClose(url)
         withConnection(url) { connection ->
-            assertEquals(listOf(listOf("1", "BASELINE"), listOf("2", "SQL")), query(connection,
+            assertEquals(listOf(listOf("1", "BASELINE"), listOf("2", "SQL"), listOf("3", "SQL")), query(connection,
                 """SELECT "version", "type" FROM "flyway_schema_history" WHERE "version" IS NOT NULL ORDER BY "installed_rank""""))
             assertLegacyRows(connection)
             execute(connection, """
@@ -59,7 +59,7 @@ class DatabaseMigrationTest {
 
     /** Atualiza uma instalação Flyway V1 com contas e relações, sem inventar uma posição incremental. */
     @Test
-    fun upgradesPopulatedV1ToV2() {
+    fun upgradesPopulatedV1ToV3() {
         val url = newDatabaseUrl()
         Flyway.configure().dataSource(url, "", "").target("1").load().migrate()
         withConnection(url, ::insertLegacyRows)
@@ -67,6 +67,24 @@ class DatabaseMigrationTest {
         withConnection(url) { connection ->
             assertLegacyRows(connection)
             assertEquals(listOf(listOf(null)), query(connection, "SELECT changes_page_token FROM accounts"))
+        }
+    }
+
+    /** A V3 mantém a posição incremental e não deduz vínculos a partir de uma transferência antiga. */
+    @Test
+    fun upgradesPopulatedV2WithEmptyInventories() {
+        val url = newDatabaseUrl()
+        Flyway.configure().dataSource(url, "", "").target("2").load().migrate()
+        withConnection(url) {
+            insertLegacyRows(it)
+            execute(it, "UPDATE accounts SET changes_page_token = 'posicao'")
+        }
+        initializeAndClose(url)
+        withConnection(url) {
+            assertLegacyRows(it)
+            assertEquals("posicao", query(it, "SELECT changes_page_token FROM accounts").single().single())
+            assertTrue(query(it, "SELECT * FROM synced_files").isEmpty())
+            assertTrue(query(it, "SELECT * FROM exported_files").isEmpty())
         }
     }
 
@@ -100,7 +118,7 @@ class DatabaseMigrationTest {
         }
     }
 
-    /** Aplica uma V3 hipotética após V2 ou baseline, preservando dados e evitando repetição. */
+    /** Aplica uma V4 hipotética após V3 ou baseline, preservando dados e evitando repetição. */
     @Test
     fun appliesNewColumnOnceToFreshAndLegacyDatabases() {
         for (legacy in listOf(false, true)) {
@@ -116,9 +134,9 @@ class DatabaseMigrationTest {
                 assertLegacyRows(connection)
                 assertEquals(listOf(listOf(null)), query(connection, "SELECT display_name FROM accounts"))
                 assertEquals("1", query(connection,
-                    """SELECT COUNT(*) FROM "flyway_schema_history" WHERE "version" = '3' AND "success" = TRUE""").single().single())
+                    """SELECT COUNT(*) FROM "flyway_schema_history" WHERE "version" = '4' AND "success" = TRUE""").single().single())
             }
-            // O executável antigo só conhece V2 e deve recusar o arquivo agora na versão 3.
+            // O executável antigo só conhece V3 e deve recusar o arquivo agora na versão 4.
             assertFailsWith<FlywayException> { initializeDatabase(url) }
         }
     }

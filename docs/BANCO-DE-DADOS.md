@@ -26,6 +26,9 @@ Kotlin; não usamos entidades DAO nem carregamento automático de relações.
 | `src/test/kotlin/com/godrivesync/data/db/repositories/` | Testar contratos, rollback e concorrência dos repositórios. |
 | `src/main/resources/db/migration/V1__cria_tabelas_iniciais.sql` | Criar o esquema inicial; arquivo imutável após aplicação. |
 | `src/main/resources/db/migration/V2__adiciona_token_de_mudancas.sql` | Guardar a posição incremental de cada conta. |
+| `src/main/resources/db/migration/V3__registra_arquivos_sincronizados.sql` | Criar os dois inventários por mapeamento. |
+| `data/db/tables/SyncFileTables.kt` | Descrever os dados das duas tabelas da V3 no Exposed. |
+| `data/db/repositories/SyncStateRepository.kt` | Consultar, confirmar e liberar vínculos. |
 
 Os caminhos Kotlin de produção acima são relativos a `src/main/kotlin/com/godrivesync/`.
 
@@ -43,7 +46,7 @@ main()
 ```
 
 O Flyway acessa o H2 via JDBC e mantém a tabela `flyway_schema_history`, com versões,
-tipos de execução, checksums e resultados. Em um banco vazio, aplica V1 e V2. Nas próximas
+tipos de execução, checksums e resultados. Em um banco vazio, aplica V1, V2 e V3. Nas próximas
 aberturas, valida o histórico e aplica somente scripts pendentes. As migrações ficam
 no classpath e são empacotadas no JAR, sem depender de arquivos SQL externos.
 
@@ -111,10 +114,45 @@ posição anterior no próprio UPDATE. Se a conta tiver sido removida ou a posi�
 tiver mudado, devolve `false`. Renovar credenciais ou reconectar a conta preserva
 a posição. Remover a conta elimina o valor junto com a linha.
 
+## Estado confirmado dos arquivos
+
+A V3 cria duas tabelas vazias. Cada `mapping_id` identifica um mapeamento de uma
+única conta, cujo dono é imutável. O mesmo ID do Drive pode aparecer em diferentes
+mapeamentos. A limpeza de `sync_history` preserva as duas tabelas.
+
+| Tabela | Chave primária | O que a linha confirma |
+|---|---|---|
+| `synced_files` | `mapping_id, drive_file_id` | O binário existia nos dois lados no caminho relativo registrado. |
+| `exported_files` | `mapping_id, drive_file_id, export_mime_type` | O aplicativo gerou esta saída e conhece a versão do original usada. |
+
+`relative_path` é único por mapeamento em cada tabela. `remote_modified_ms` e
+`local_modified_ms` guardam os dois instantes em milissegundos desde 1970 UTC.
+A data local depois do download pode diferir da remota. `local_size` guarda o
+tamanho em bytes, também válido para o original de um binário. Uma exportação
+pode ter tamanho diferente do documento no Drive.
+
+`SyncStateRepository.bindings(mapping)` lê o estado. O executor deve chamar
+`confirm(mapping, file)` apenas após confirmar a versão nos dois lados. A
+transação trava a linha do mapeamento com `SELECT ... FOR UPDATE` para conferir
+também a outra tabela antes de reservar o caminho. Se o destino já pertencer a
+outro item, a transação falha e o estado anterior permanece. Uma falha de rede
+ou uma operação apenas planejada nunca justifica avançar a versão.
+
+Depois da remoção, `forget(mapping, expected)` libera somente o vínculo que
+ainda coincide com a versão esperada. Alterar a pasta local ou o ID da pasta
+remota reinicia os dois inventários na mesma transação da edição. Renomear a
+pasta remota mantendo o ID, pausar e mudar a direção preservam os registros.
+A remoção do mapeamento descarta os vínculos sem acessar arquivos ou o Drive.
+
+Ao comparar raízes locais sobrepostas, `overlappingExports` consulta os caminhos
+de cópias registradas nas pastas compartilhadas. A comparação pode assim evitar
+enviar uma saída gerada por outro mapeamento, inclusive de outra conta. A consulta
+de proteção não fornece os IDs remotos nem modifica o estado de outros vínculos.
+
 ## Exemplo: adicionar uma coluna em uma próxima versão
 
 Depois de aprovar o plano da atividade, criaríamos
-`src/main/resources/db/migration/V3__adiciona_nome_de_exibicao.sql`:
+`src/main/resources/db/migration/V4__adiciona_nome_de_exibicao.sql`:
 
 ```sql
 -- Contas existentes recebem NULL; a edição do nome será tratada pela aplicação.
@@ -124,17 +162,17 @@ ALTER TABLE accounts ADD COLUMN display_name VARCHAR(255);
 Em `AccountsTable`, acrescentaríamos a definição correspondente:
 
 ```kotlin
-/** Nome opcional de exibição; contas anteriores à V3 começam sem esse valor. */
+/** Nome opcional de exibição; contas anteriores à V4 começam sem esse valor. */
 val displayName = varchar("display_name", 255).nullable()
 ```
 
-Um banco novo executaria V1, V2 e V3. Um banco já na V2 executaria apenas V3. A versão
+Um banco novo executaria V1 até V4. Um banco na V3 executaria apenas V4. A versão
 do esquema é independente da versão comercial do aplicativo e pode avançar várias
 vezes entre releases. Uma coluna obrigatória precisa de um default adequado ou de
 preenchimento dos dados antigos antes de aplicar NOT NULL.
 
 Para cada mudança, testar instalação vazia, atualização de um banco anterior com
-dados e reabertura sem repetir a migração. O exemplo V3 desta entrega existe apenas
+dados e reabertura sem repetir a migração. O exemplo V4 desta entrega existe apenas
 em `src/test/resources/db/test-upgrade`; não é incluído no aplicativo distribuído.
 
 ## Falhas e recuperação
@@ -177,17 +215,19 @@ campos continuam sem conversão de fuso; o SQL não preserva offsets.
 accounts.id ← folder_mappings.account_id  (obrigatório)
 accounts.id ← sync_history.account_id     (obrigatório)
 folder_mappings.id ← sync_history.mapping_id (opcional)
+folder_mappings.id ← synced_files.mapping_id (obrigatório)
+folder_mappings.id ← exported_files.mapping_id (obrigatório)
 ```
 
-- Os três IDs são inteiros autoincrementais e chaves primárias.
+- Os três IDs da V1 são inteiros autoincrementais e chaves primárias.
 - E-mail é obrigatório e único. Nenhuma normalização de maiúsculas/minúsculas é aplicada.
 - `is_default` começa falso; `sync_direction` começa `BIDIRECTIONAL`; `enabled` começa verdadeiro.
 - `created_at` e `timestamp` recebem data/hora do banco se omitidos.
-- São anuláveis apenas `last_full_sync`, `changes_page_token`, `last_sync`, `mapping_id` e `error_message`.
+- Na V1 e na V2 são anuláveis apenas `last_full_sync`, `changes_page_token`, `last_sync`, `mapping_id` e `error_message`.
   Os demais campos são obrigatórios, alguns com valor padrão.
 - `file_size` é BIGINT/Long e suporta tamanhos maiores que 2 GiB.
-- Excluir uma conta ou mapeamento ainda referenciado é restringido (`RESTRICT`).
-  Não há cascata SQL. A saída confirmada na UI usa limpeza explícita transacional (issue #11).
+- As chaves estrangeiras da V1 mantêm `RESTRICT`. As duas da V3 usam `ON DELETE CASCADE`
+  para descartar apenas o inventário do mapeamento removido.
 - Direções e status continuam VARCHAR no banco, conforme o plano. Na API Kotlin,
   enums limitam os valores aceitos. Os repositórios coordenam a conta padrão e
   conferem se o mapeamento pertence à conta do histórico.
@@ -283,7 +323,7 @@ inserção de uma transferência. Remoções concorrentes continuam protegidas p
 Para remover uma conta referenciada, a camada chamadora precisa definir como tratar
 os dependentes; o CRUD não apaga histórico nem mapeamentos em cascata. A tela da #11
 usa a operação explícita `deleteWithRelatedData`, protegida pelo mesmo lock de contas
-até commit/rollback. Não exige alteração de esquema ou migração: as FKs continuam RESTRICT.
+até commit/rollback. Não exige alteração de esquema ou migração: as FKs da V1 continuam RESTRICT.
 O histórico é apagado primeiro, depois os mapeamentos, depois a conta e seus tokens.
 A chave compartilhada, os arquivos e as outras contas são preservados.
 

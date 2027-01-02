@@ -1,6 +1,7 @@
 package com.godrivesync.drive.api
 
 import java.io.IOException
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -47,6 +48,20 @@ data class DriveExportFormat(val mimeType: String) {
 
     /** Extensão convencional, sem ponto. O Drive só informa o MIME e pode anunciar formatos desconhecidos. */
     val extension: String? get() = knownExportFormats[mimeType]?.second
+
+    /**
+     * Calcula o mesmo destino na comparação e na transferência. [number] começa em um e
+     * distingue homônimos sem duplicar uma extensão que já faça parte de [base].
+     */
+    internal fun destination(base: Path, number: Int = 1): Path {
+        val suffix = fileSuffix()
+        val name = base.fileName.toString()
+        val hasSuffix = name.endsWith(suffix, ignoreCase = true)
+        val stem = if (hasSuffix) name.dropLast(suffix.length) else name
+        val extension = if (hasSuffix) name.takeLast(suffix.length) else suffix
+        val label = if (number == 1) "" else " ($number)"
+        return base.resolveSibling(stem + label + extension)
+    }
 
     /**
      * Sufixo seguro e estável para gravar o arquivo. Quando faltar uma extensão conhecida, o resumo

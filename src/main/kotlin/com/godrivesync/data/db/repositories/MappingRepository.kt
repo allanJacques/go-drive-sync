@@ -1,6 +1,8 @@
 package com.godrivesync.data.db.repositories
 
+import com.godrivesync.data.db.tables.ExportedFilesTable
 import com.godrivesync.data.db.tables.FolderMappingsTable
+import com.godrivesync.data.db.tables.SyncedFilesTable
 import com.godrivesync.data.db.tables.SyncHistoryTable
 import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
@@ -44,11 +46,12 @@ class MappingRepository(private val database: Database) {
      */
     fun update(mapping: FolderMapping): Boolean = transaction(database) {
         val id = requireNotNull(mapping.id) { "Atualização exige o ID do mapeamento." }
-        val existing = FolderMappingsTable.selectAll().where { FolderMappingsTable.id eq id }.singleOrNull()
+        val existing = FolderMappingsTable.selectAll().where { FolderMappingsTable.id eq id }.forUpdate().singleOrNull()
             ?: return@transaction false
         require(existing[FolderMappingsTable.accountId] == mapping.accountId) {
             "Não é permitido trocar a conta de um mapeamento existente."
         }
+        clearIfRootsChanged(existing, mapping.driveFolderId, mapping.localFolderPath)
         FolderMappingsTable.update({ FolderMappingsTable.id eq id }) { writeValues(it, mapping) } > 0
     }
 
@@ -67,6 +70,10 @@ class MappingRepository(private val database: Database) {
     ): FolderMapping =
         transaction(database) {
             val target = (FolderMappingsTable.id eq id) and (FolderMappingsTable.accountId eq accountId)
+            val existing = checkNotNull(FolderMappingsTable.selectAll().where { target }.forUpdate().singleOrNull()) {
+                "Mapeamento ausente nesta conta."
+            }
+            clearIfRootsChanged(existing, driveId, path)
             check(FolderMappingsTable.update({ target }) {
                 it[driveFolderId] = driveId
                 it[driveFolderName] = name
@@ -94,6 +101,19 @@ class MappingRepository(private val database: Database) {
         FolderMappingsTable.update({ FolderMappingsTable.id eq id }) {
             it[FolderMappingsTable.enabled] = enabled
         } > 0
+    }
+
+    /**
+     * Trocar uma das raízes inicia outro inventário. Uma ausência na nova pasta jamais comprova
+     * uma exclusão na antiga. A transação da edição preserva arquivos, histórico e simples mudanças
+     * de nome, pausa ou direção. A exclusão do mapeamento em si usa as FKs em cascata da V3.
+     */
+    private fun clearIfRootsChanged(existing: ResultRow, driveId: String, path: String) {
+        if (existing[FolderMappingsTable.driveFolderId] == driveId &&
+            existing[FolderMappingsTable.localFolderPath] == path) return
+        val id = existing[FolderMappingsTable.id]
+        SyncedFilesTable.deleteWhere { mappingId eq id }
+        ExportedFilesTable.deleteWhere { mappingId eq id }
     }
 
     /** Compartilha campos editáveis entre inserção e atualização, mantendo identidade e dono separados. */

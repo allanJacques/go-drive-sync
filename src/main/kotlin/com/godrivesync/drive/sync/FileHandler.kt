@@ -22,6 +22,10 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.coroutines.CoroutineContext
 
+/** Convenção compartilhada com a varredura para evitar o envio de um download ainda parcial. */
+internal const val TRANSFER_TEMP_PREFIX = ".go-drive-sync-"
+internal const val TRANSFER_TEMP_SUFFIX = ".part"
+
 /**
  * Transfere arquivos binários e exporta documentos nativos com o [client] da conta. Cada chamada guarda seu progresso e
  * temporário separadamente. [waitBeforeRetry] recebe a espera em milissegundos e permite
@@ -101,9 +105,7 @@ class FileHandler internal constructor(
         val format = current.formatsFor(type).find { it.mimeType == exportMimeType }
             ?: throw DriveExportException(DriveExportFailure.EXPORT_FORMAT_UNSUPPORTED, mimeType, exportMimeType,
                 DriveExportStage.CATALOG)
-        val suffix = format.fileSuffix()
-        val target = if (name.endsWith(suffix, ignoreCase = true)) destinationPath
-            else destinationPath.resolveSibling(name + suffix)
+        val target = format.destination(destinationPath)
         return publishFile(target, { _, _ -> }) { consume -> client.readExportedFile(fileId, type, format, consume) }
     }
 
@@ -118,7 +120,7 @@ class FileHandler internal constructor(
         return withContext(Dispatchers.IO) {
             Files.createDirectories(parent)
             // O temporário no mesmo diretório permite publicar o arquivo inteiro em uma operação do SO.
-            val temporary = Files.createTempFile(parent, ".go-drive-sync-", ".part")
+            val temporary = Files.createTempFile(parent, TRANSFER_TEMP_PREFIX, TRANSFER_TEMP_SUFFIX)
             try {
                 downloadToTemporary(temporary, onProgress, read)
                 currentCoroutineContext().ensureActive()
