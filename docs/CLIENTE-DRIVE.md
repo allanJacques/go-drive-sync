@@ -20,10 +20,10 @@ Não há conta ativa exclusiva nem cópia duradoura de tokens dentro do cliente.
 
 ## Execução e renovação
 
-O manager move o trabalho para `Dispatchers.IO`, adquire o Mutex por conta e fornece
+O manager move o trabalho para `Dispatchers.IO` e fornece
 o inicializador autenticado. O cliente cria `Drive.Builder` com esse inicializador
 e Gson e executa a chamada. Na listagem, devolve os dados materializados. No download,
-consome o stream da mídia sob o mesmo lock e libera a resposta antes de retornar.
+consome o stream da mídia e libera a resposta antes de retornar.
 
 Isso lembra executar SDK/JDBC em um `SwingWorker`: a UI dispara o trabalho por uma
 corrotina/evento e recebe o resultado pronto. `suspend` não transforma o SDK em HTTP
@@ -33,7 +33,7 @@ Não use `runBlocking` na UI nem invoque o cliente no corpo de um composable.
 O manager mantém renovação preventiva, persistência cifrada antes do uso, uma única
 repetição após 401, bloqueio de redirects/origens externas e erros sanitizados.
 Não abre navegador automaticamente. Compartilhe uma instância por serviço/banco;
-operações da mesma conta são serializadas, inclusive durante o HTTP.
+apenas a renovação é serializada por conta. Várias mídias podem avançar ao mesmo tempo.
 
 As dependências `google-api-client` e `google-api-services-drive` já existiam.
 Mantemos `Credential` e Gson usados pela #9. A inclusão de
@@ -168,7 +168,7 @@ blocos e antes da troca. Uma leitura HTTP bloqueada pode aguardar o timeout do m
 
 Uma desconexão, um tamanho divergente, HTTP 408/429/500/502/503/504 ou HTTP 403
 com motivo de limite de requisições permitem até três tentativas no total.
-As esperas são de um e dois segundos, com o lock da conta liberado. A nova tentativa
+As esperas suspensas são de um e dois segundos. A nova tentativa
 relê o tamanho e reinicia a contagem de bytes. Erros de permissão, arquivo inexistente
 e falhas de escrita encerram a operação. O manager continua responsável pela renovação
 de credenciais e pela repetição de um GET após HTTP 401.
@@ -254,7 +254,7 @@ de repetição. O tamanho do original pode diferir do tamanho convertido.
 | O Drive informa arquivo não exportável, tamanho excessivo ou falta de permissão | A exceção contém o motivo específico da recusa. |
 | Falha de rede, consulta inválida ou erro HTTP genérico | O cliente propaga a falha da operação. A seleção de formatos continua válida para reavaliação. |
 
-A #22 usa o vínculo de cada cópia local. A fila da #23 poderá tratar cada saída
+A #22 usa o vínculo de cada cópia local. A fila da #23 trata cada saída
 separadamente. A #24 reavaliará os formatos pendentes e a #30 permitirá salvar a
 seleção. A gravação da ocorrência no H2 pertence à #28. A última cópia íntegra
 permanece disponível após uma falha.
@@ -339,21 +339,76 @@ pode propor a remoção da saída. Os planos de uma mesma chamada de `compare`
 reservam entre si os destinos de downloads e exportações. Essa reserva em
 memória termina com a chamada. Cabe à fila revalidar o destino antes de gravar.
 
-### Confirmação pela fila da #23
+## Executar a fila
 
-A fila precisa conferir o vínculo, a seleção e os arquivos novamente antes de
-executar o plano. Só após confirmar uma transferência ou validar um item em dia
-deve chamar `estado.confirm(mapeamento, vinculo)`. A remoção concluída usa
-`estado.forget(mapeamento, vinculoAnterior)`. A próxima comparação refaz a
-decisão com o último estado confirmado, inclusive após reiniciar o aplicativo.
-Veja o [contrato do H2](BANCO-DE-DADOS.md#estado-confirmado-dos-arquivos).
+`compare()` continua disponível para inspeção. Para transferir, chame
+`synchronize()` em uma corrotina. O exemplo abaixo recarrega as preferências
+por meio de uma função a cada verificação. Omitir `mappingId` inclui todos os
+mapeamentos habilitados da conta.
 
-Os testes `SyncEngineTest`, `SyncStateRepositoryTest` e `DriveApiClientTest`
+```kotlin
+val motor = SyncEngine(client, MappingRepository(database), SyncStateRepository(database))
+val preferencias = mapOf(GoogleDocumentType.SHEETS to setOf("text/csv", "application/pdf"))
+val resultado = motor.synchronize(mappingId = idDoMapeamento) { preferencias }
+```
+
+O motor recupera pendências, compara e só então executa. A mesma conta admite uma
+rodada por vez. `SyncConcurrency` limita a três as operações simultâneas por padrão.
+Para alterar o limite no código, passe uma mesma instância de `SyncConcurrency(2)`
+aos motores que devem compartilhar duas vagas. Cada consumidor retira o próximo
+item pelo índice atômico e aguarda uma vaga. Destinos absolutos iguais usam a mesma
+trava, inclusive em raízes sobrepostas. Alterar a preferência durante a rodada pode
+invalidar uma tarefa de exportação ou limpeza. A fila relê a seleção antes de agir.
+
+| Decisão | Efeito da execução |
+|---|---|
+| Download ou exportação | Grava um temporário, revalida a versão e publica no caminho planejado. A cópia íntegra anterior permanece após falha de rede. |
+| Upload | Cria as subpastas ausentes uma vez e envia para um ID novo ou atualiza pelo ID existente. |
+| Remoção remota | Verifica o vínculo, a versão e a ausência local antes de enviar o ID à lixeira em modo bidirecional. |
+| Remoção de formato | Libera apenas a saída gerenciada que continua desmarcada. Confirma remoção ou ausência antes de liberar seu vínculo. |
+| Em dia ou conflito | Confirma o vínculo em dia. Um conflito mantém as versões intactas e emite resultado ignorado até a política da #25. |
+
+Se uma cópia exportada tiver sido editada localmente, o motor a preserva em um
+arquivo vizinho com o prefixo reservado `go-drive-sync-conflict-` antes de substituir
+ou liberar o destino. Esse prefixo fica fora dos novos uploads automáticos.
+
+### Resultados por operação
+
+`progress` é um `StateFlow<SyncProgress>` com fase, total, concluídos, falhas,
+ignorados e último resultado. O percentual mede itens encerrados, inclusive os
+ignorados. Uma fila vazia termina com fração 1. Para receber cada `SyncEvent`,
+comece a coletar `events` antes de iniciar a rodada. O fluxo não repete eventos
+para novos observadores. A persistência em `sync_history` pertence à #28.
+
+Uma falha no catálogo gera `CatalogFailure` para as saídas pendentes e permite
+executar os binários. Um catálogo válido sem a conversão gera `Unavailable`.
+Tanto a ausência confirmada quanto uma recusa explícita durante a exportação geram
+um único resultado `FAILED` por saída com motivo `EXPORT_FORMAT_UNSUPPORTED`,
+etapa `CATALOG` ou `EXPORT`, MIME de origem e de destino, e status HTTP quando
+houver. A releitura do catálogo após a recusa não gera outro evento. Incompatibilidade
+confirmada não aciona esperas de rede. Uma exportação bem-sucedida mantém seu
+vínculo mesmo que outra falhe. Cada nova rodada reavalia o que falta.
+
+### Cancelamento e reinício
+
+O cancelamento interrompe a fila de forma cooperativa. Uma requisição síncrona
+pode terminar no Drive antes que o cancelamento seja observado. A criação de
+binários e subpastas usa [IDs reservados pelo Drive](https://developers.google.com/workspace/drive/api/guides/create-file).
+O motor guarda o ID antes do envio e, na retomada, consulta esse mesmo ID para
+evitar duplicatas. A exclusão remota usa a [lixeira do Drive](https://developers.google.com/workspace/drive/api/guides/delete).
+Se uma pendência não puder ser confirmada, a fila registra `RecoveryFailure` e
+protege aquele caminho. Os outros arquivos e formatos continuam. Se alguém editar
+uma primeira exportação entre a troca atômica e a gravação do vínculo, guarde a
+edição fora da pasta mapeada e execute a sincronização novamente para recriar a
+saída. O motor evita enviar essa cópia como se fosse um binário novo.
+Consulte o [diário da V4](BANCO-DE-DADOS.md#recuperação-de-operações-pendentes).
+
+Os testes `SyncEngineTest`, `SyncExecutionTest`, `SyncStateRepositoryTest` e `DriveApiClientTest`
 cobrem arquivos e H2 temporários, reinício, colisões, respostas paginadas e
 catálogo simulado. Para executar somente esses testes, use o comando abaixo.
 
 ```bash
-./gradlew test --tests '*SyncEngineTest' --tests '*SyncStateRepositoryTest' --tests '*DriveApiClientTest'
+./gradlew test --tests '*SyncEngineTest' --tests '*SyncExecutionTest' --tests '*SyncStateRepositoryTest' --tests '*DriveApiClientTest'
 ```
 
 ## Direção das transferências por mapeamento

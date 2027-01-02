@@ -96,7 +96,19 @@ e cancelar preserva o valor atual. Na #21, escolha **↕ Bidirecional** (padrão
 **↓ Somente download** e clique em **Salvar**. Para mudar a direção de um vínculo,
 clique em **Editar** no cartão. Cópias exportadas de Docs, Sheets e Slides seguem
 sempre do Drive para o computador.
-A sincronização manual ficará disponível com o motor da #23. [Guia de mapeamentos](docs/MAPEAMENTOS.md)
+
+### Sincronização manual
+
+Em **Mapeamentos**, clique em **Sincronizar agora** no cartão habilitado. O motor
+compara as duas pastas e executa até três operações em paralelo. O rodapé mostra o
+progresso e permite cancelar. A tela **Sincronizar** identifica a última operação.
+A próxima execução verifica o que já terminou, inclusive após reiniciar o aplicativo.
+
+Em **Bidirecional**, remover localmente um binário já confirmado pode enviar o
+original à lixeira do Drive. Renomeá-lo cria outro ID. Escolha **Somente download**
+para impedir alterações no Drive. Conflitos ficam preservados para a #25.
+A interface usa Word, Excel e PowerPoint até a seleção de formatos da #30.
+[Guia de mapeamentos](docs/MAPEAMENTOS.md) · [Fila e recuperação](docs/CLIENTE-DRIVE.md#executar-a-fila)
 
 ### Comparação de arquivos
 
@@ -104,7 +116,7 @@ Na #22, `SyncEngine.compare()` percorre os mapeamentos habilitados de uma conta
 e devolve um plano por pasta. Compara binários por caminho relativo, datas e
 tamanho. Para Docs, Sheets e Slides, avalia cada formato escolhido separadamente.
 A comparação identifica conflitos e preserva o estado confirmado até a execução
-pela #23. A interface ainda não dispara a comparação nem executa operações.
+por `SyncEngine.synchronize()` na #23.
 
 Veja [como o motor decide o que sincronizar](docs/CLIENTE-DRIVE.md#comparar-pastas-com-o-syncengine)
 e [como o H2 preserva os vínculos](docs/BANCO-DE-DADOS.md#estado-confirmado-dos-arquivos).
@@ -162,15 +174,15 @@ O guia mostra como reutilizar a consulta da conta e identificar um formato recus
 - Após adicionar, o app encaminha para Mapeamentos se não houver pastas configuradas, ou Dashboard se já houver.
 
 As três contas de um usuário permanecem salvas após encerrar/reabrir. O motor futuro
-retomará os mapeamentos habilitados de todas elas automaticamente (#23/#24).
-Nesta versão ainda não há transferências nem execução na bandeja; fechar a janela encerra o app.
+retomará os mapeamentos habilitados de todas elas automaticamente (#24).
+Fechar a janela cancela a rodada manual e encerra o aplicativo. A bandeja está prevista na #32.
 Veja [Conexão de contas](docs/LOGIN-E-CONTAS.md) para estados, testes e roteiro de validação manual.
 
 ### Gerenciamento de contas (issue #11)
 
 - **Contas** usa cartões compactos com avatar, e-mail, acesso, última sincronização completa
   e selo de padrão. As ações têm ícones e botões com contorno, distribuídos conforme a largura.
-  Sem data salva, mostra **Ainda não sincronizada**; esta versão ainda não sincroniza arquivos.
+  Sem data salva, mostra **Ainda não sincronizada**. Sincronizar um mapeamento individual não atualiza a data de varredura completa da conta.
 - **Definir como padrão** salva uma preferência visual única, usada como contexto inicial de
   Mapeamentos. Uma escolha explícita de contexto prevalece durante a janela; todas as contas
   continuam conectadas. Sem padrão, usa a primeira conta disponível.
@@ -250,7 +262,7 @@ as credenciais não podem ser recuperadas. A proteção não cobre alguém com a
 e ao banco, inclusive processos executados como seu usuário.
 
 `AccountAuthorizationService` oferece `authorizeAndSave()`, `listAccounts()` sem tokens
-e `loadCredentials(id)` para o futuro cliente da API. A expiração é persistida em UTC;
+e `loadCredentials(id)` para o cliente da API. A expiração é persistida em UTC;
 `SavedAccount.isExpired()` informa o vencimento, sem renovar automaticamente. Detalhes,
 falhas e roteiro manual estão no [guia de armazenamento seguro](docs/TOKENS-E-CONTAS.md).
 
@@ -261,7 +273,7 @@ em `Dispatchers.IO`, renova tokens vencidos ou próximos do vencimento e trata H
 com uma repetição. A renovação usa `Credential` da biblioteca oficial e grava tokens
 criptografados/expiração UTC antes de usar o novo acesso. Compartilhe um manager por
 serviço/banco. O cliente Drive usa esse inicializador a cada página e o manager
-serializa as requisições da mesma conta.
+coordena as renovações por conta enquanto as transferências avançam em paralelo.
 
 ```sh
 # Lista IDs e expirações das contas já salvas.
@@ -287,6 +299,7 @@ e aplica os scripts Flyway em `src/main/resources/db/migration`. A migração V1
 `accounts`, `folder_mappings` e `sync_history`. A V2 acrescenta a posição incremental do Drive a cada conta.
 A V3 guarda o último estado confirmado de binários e de cada formato exportado em
 `synced_files` e `exported_files`, independente da limpeza do histórico.
+A V4 registra em `pending_sync` as operações que podem exigir recuperação.
 A URL `jdbc:h2:file:./drive-sync-db` gera `drive-sync-db.mv.db` no diretório de
 execução (a raiz do projeto ao usar essa tarefa Gradle). Não é preciso instalar
 um servidor de banco. Abrir o aplicativo novamente preserva os dados existentes.
@@ -304,7 +317,7 @@ ou fechar o aviso, o processo encerra com status 1. Sem ambiente gráfico, a mes
 
 O banco continua em modo embarcado. A avaliação de acesso simultâneo e da política de
 múltiplas instâncias está na [issue #47](https://github.com/allanJacques/go-drive-sync/issues/47),
-na milestone M8. Alterações futuras de esquema devem acrescentar scripts a partir da V4.
+na milestone M8. Alterações futuras de esquema devem acrescentar scripts a partir da V5.
 
 Em uma instalação nova, o aplicativo cria tabelas vazias. As colunas TEXT não criptografam
 por conta própria: o `AccountAuthorizationService` cifra ambos os tokens antes de gravá-los.

@@ -33,7 +33,14 @@ Nos dois modos, as cópias exportadas de Docs, Sheets e Slides seguem apenas do 
 - **Editar** abre o vínculo com a direção salva. Para mudar apenas a direção, selecione a outra opção e clique em **Salvar**. A conta, a pausa e a data da última sincronização são preservadas. O campo do Drive mostra o nome até o caminho estar disponível no cache. Abra o seletor para localizar a pasta pelo ID ou escolher outra.
 - **Cancelar** descarta o rascunho. Se a gravação falhar, a seleção fica disponível para tentar novamente.
 - **✕ Remover** pede confirmação e mostra as duas pastas. A confirmação exclui o vínculo cadastrado. Os arquivos locais e remotos e os registros de transferência continuam disponíveis.
-- **Sincronizar agora** fica desabilitado enquanto o motor da #23 está em desenvolvimento. Cadastrar um vínculo não inicia transferências.
+- **Sincronizar agora** compara e executa somente o vínculo escolhido. Cadastrar ou editar um vínculo não inicia transferências. Mapeamentos pausados ficam com o comando desabilitado.
+- Durante uma rodada, você pode mudar de tela e acompanhar o progresso no rodapé. O cartão ativo bloqueia edição e remoção. Aguarde o fim da rodada para iniciar outra ou clique em **Cancelar**.
+- Para retomar, clique novamente em **Sincronizar agora**. Uma chamada já enviada ao Drive pode terminar mesmo após o cancelamento. O motor confere o ID reservado no H2 antes de repetir uma criação.
+- Em modo bidirecional, a ausência local de um binário previamente confirmado e inalterado no Drive leva o item remoto à lixeira. Renomear de `A.pdf` para `B.pdf` cria um novo item com outro link. Se a intenção é apenas baixar, use **Somente download**.
+
+A tela **Sincronizar** mostra o último caminho processado e o formato quando houver
+uma exportação. O resumo distingue falhas de itens ignorados, como os conflitos.
+O histórico persistente por operação será integrado na #28. [Execução da fila](CLIENTE-DRIVE.md#executar-a-fila)
 
 O motor da #22 mantém os vínculos dos arquivos ao mudar a direção, pausar ou
 renomear a mesma pasta do Drive. Trocar a pasta local ou escolher outro ID do

@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -15,6 +16,9 @@ import androidx.compose.ui.semantics.*
 import com.godrivesync.data.models.FolderMapping
 import com.godrivesync.data.models.SyncDirection
 import com.godrivesync.drive.api.DriveFileSummary
+import com.godrivesync.drive.sync.SyncPhase
+import com.godrivesync.drive.sync.SyncProgress
+import com.godrivesync.ui.screens.sync.SyncStatus
 import com.godrivesync.ui.components.drive.DriveFolderPickerViewModel
 import com.godrivesync.ui.components.local.LocalFolderChooser
 import com.godrivesync.ui.theme.AppStyle
@@ -37,6 +41,7 @@ class MappingsScreenTest {
                 val state = mutableStateOf(MappingsState(accountId = 5))
                 var sync: Pair<Int, Int>? = null
                 val available = mutableStateOf(false)
+                val running = mutableStateOf(false)
                 var retries = 0
                 var saved: MappingFields? = null
                 var removals = 0
@@ -69,7 +74,7 @@ class MappingsScreenTest {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             MappingsScreen(state.value, picker, { retries++ }, { state.value = state.value.copy(dialog = it) },
                                 { saved = it }, { removals++ }, if (available.value) { account, id -> sync = account to id } else null,
-                                localChooser)
+                                localChooser, running.value, if (running.value) second.id else null)
                         }
                     }
                 }
@@ -175,6 +180,14 @@ class MappingsScreenTest {
                     node("↓ Somente download")
                     assertTrue(node("Sincronizar agora").config.contains(SemanticsProperties.Disabled))
                     available.value = true
+                    state.value = ready.copy(items = listOf(second.copy(enabled = false)))
+                    assertTrue(node("Sincronizar agora").config.contains(SemanticsProperties.Disabled))
+                    state.value = ready
+                    running.value = true
+                    assertTrue(node("Sincronizando…").config.contains(SemanticsProperties.Disabled))
+                    assertTrue(node("Editar").config.contains(SemanticsProperties.Disabled))
+                    assertTrue(node("✕ Remover").config.contains(SemanticsProperties.Disabled))
+                    running.value = false
                     click("Sincronizar agora")
                     assertEquals(5 to 13, sync)
                     click("Editar")
@@ -238,6 +251,54 @@ class MappingsScreenTest {
                 } finally {
                     scene.close()
                     scope.cancel()
+                }
+            }
+        }
+    }
+
+    /** Compõe os estados do rodapé na largura mínima e padrão, com cancelamento e conclusão parcial. */
+    @Test
+    fun progressInAllThemes() {
+        SwingUtilities.invokeAndWait {
+            for (style in AppStyle.entries) for (width in listOf(900, 1120)) {
+                val progress = mutableStateOf(SyncProgress())
+                var cancelled = false
+                val scene = ImageComposeScene(width, 64) {
+                    GoDriveSyncTheme(style) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                            SyncStatus(progress.value, { cancelled = true }, Modifier.weight(1f))
+                            Spacer(Modifier.width(164.dp))
+                        }
+                    }
+                }
+                var time = 0L
+                /** Identifica o texto efetivamente composto após atualizar a fotografia observada. */
+                fun visible(label: String): SemanticsNode {
+                    repeat(3) { time += 100_000_000L; scene.render(time).close() }
+                    return scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.first {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text.contains(label) } == true
+                    }.also { assertTrue(it.boundsInWindow.height > 0f) }
+                }
+                try {
+                    visible("Nenhuma sincronização")
+                    progress.value = SyncProgress(SyncPhase.COMPARING)
+                    visible("Comparando")
+                    progress.value = SyncProgress(SyncPhase.RUNNING, total = 4, completed = 3)
+                    visible("3 de 4 · 75%")
+                    visible("Cancelar").config[SemanticsActions.OnClick].action!!.invoke()
+                    assertTrue(cancelled)
+                    progress.value = progress.value.copy(phase = SyncPhase.CANCELLED)
+                    visible("cancelada")
+                    progress.value = progress.value.copy(phase = SyncPhase.FAILED)
+                    visible("Falha na sincronização")
+                    progress.value = SyncProgress(SyncPhase.COMPLETED, total = 4, completed = 4)
+                    visible("concluída")
+                    progress.value = progress.value.copy(failed = 1, skipped = 2)
+                    visible("Falhas 1 · Ignorados 2")
+                    progress.value = SyncProgress(SyncPhase.COMPLETED)
+                    visible("Nenhuma operação pendente")
+                } finally {
+                    scene.close()
                 }
             }
         }

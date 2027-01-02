@@ -8,7 +8,10 @@ import com.godrivesync.drive.api.DriveApiClient
 import com.godrivesync.drive.api.DriveExportCatalog
 import com.godrivesync.drive.api.DriveFileSummary
 import com.godrivesync.drive.api.GoogleDocumentType
+import com.godrivesync.drive.auth.CredentialException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -20,7 +23,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 
 /**
- * Compara as pastas habilitadas de uma conta. O construtor interno permite simular as duas
+ * Compara e sincroniza as pastas habilitadas de uma conta. O construtor interno permite simular as duas
  * leituras do Drive nos testes, mantendo os mesmos repositórios e a varredura real do disco.
  */
 class SyncEngine internal constructor(
@@ -29,10 +32,50 @@ class SyncEngine internal constructor(
     private val state: SyncStateRepository,
     private val listFiles: suspend (String) -> List<DriveFileSummary>,
     private val listFormats: suspend () -> DriveExportCatalog,
+    private val client: DriveApiClient? = null,
+    concurrency: SyncConcurrency = SyncConcurrency.default,
 ) {
     /** Usa o cliente autenticado da conta. A construção não acessa o banco nem faz consultas remotas. */
-    constructor(client: DriveApiClient, mappings: MappingRepository, state: SyncStateRepository) :
-        this(client.accountId, mappings, state, client::listFiles, client::listExportFormats)
+    constructor(
+        client: DriveApiClient, mappings: MappingRepository, state: SyncStateRepository,
+        concurrency: SyncConcurrency = SyncConcurrency.default,
+    ) : this(client.accountId, mappings, state, client::listFiles, client::listExportFormats, client, concurrency)
+
+    /** A fila pertence ao motor. Somente ela altera os fluxos expostos em modo de leitura. */
+    private val queue = SyncQueue(concurrency)
+    val progress = queue.progress.asStateFlow()
+    val events = queue.events.asSharedFlow()
+
+    /**
+     * Executa uma rodada explícita da conta ou só do [mappingId] solicitado. [selectedFormats] fornece
+     * a preferência atual tanto no planejamento quanto antes de publicar ou remover uma saída.
+     * Cancelar o chamador cancela os consumidores. O próximo ciclo reconcilia efeitos já iniciados.
+     */
+    suspend fun synchronize(
+        mappingId: Int? = null,
+        selectedFormats: () -> Map<GoogleDocumentType, Set<String>> = { emptyMap() },
+    ): SyncProgress {
+        val executor = SyncExecutor(checkNotNull(client), state, selectedFormats)
+        return queue.run(accountId, executor) {
+            val active = mappings.findByAccountId(accountId).filter { it.enabled && (mappingId == null || it.id == mappingId) }
+            if (mappingId != null) check(active.size == 1) { "Mapeamento ausente ou pausado." }
+            val pending = active.associateWith { executor.recover(it) }
+            plan(active, selectedFormats()).map { plan ->
+                val blocked = pending.getValue(plan.mapping)
+                if (blocked.isEmpty()) plan else {
+                    // Uma pasta incerta protege seus descendentes. Outra saída do mesmo original
+                    // ainda pode concluir, pois cada formato tem destino próprio.
+                    val safe = plan.operations.filterNot { op ->
+                        blocked.any { failure ->
+                            op.path.startsWith(failure.path) ||
+                                (op.remote?.id == failure.driveFileId && op.outputMime == failure.mimeType)
+                        }
+                    }
+                    plan.copy(operations = blocked + safe)
+                }
+            }
+        }
+    }
 
     /**
      * Produz planos sem executar transferências ou confirmar estado. [selectedFormats] representa a
@@ -41,37 +84,50 @@ class SyncEngine internal constructor(
      */
     suspend fun compare(selectedFormats: Map<GoogleDocumentType, Set<String>> = emptyMap()): List<SyncPlan> =
         withContext(Dispatchers.IO) {
-            // O catálogo só é necessário quando uma exportação está pendente. Compartilhá-lo nesta
-            // rodada evita consultar a conta para cada formato e permite nova consulta na próxima.
-            var catalog: DriveExportCatalog? = null
-            val formats = selectedFormats.mapValues { it.value.toSet() }
-            val active = mappings.findByAccountId(accountId).filter { it.enabled }
-            if (active.isEmpty()) return@withContext emptyList()
-            // Duas raízes podem coincidir ou uma conter a outra. Além das cópias já gravadas,
-            // os destinos dos planos anteriores ficam reservados até o fim desta comparação.
-            val protectedPaths = state.overlappingExports(active).toMutableSet()
-            active.map { mapping ->
-                ensureActive()
-                val bindings = state.bindings(mapping)
-                val root = Path.of(mapping.localFolderPath).normalize()
-                val local = scanLocal(root)
-                val drive = scanDrive(mapping)
-                val policy = SyncDirectionPolicy(mapping.syncDirection, formats)
-                val planner = SyncPlanner(mapping, local, drive, bindings, policy, protectedPaths)
-                val operations = planner.compare {
-                    catalog ?: listFormats().also {
-                        require(it.accountId == accountId) { "O catálogo pertence a outra conta." }
-                        catalog = it
-                    }
-                }
-                for (operation in operations) {
-                    if (operation is SyncOperation.Export || operation is SyncOperation.Download) {
-                        protectedPaths.add(root.resolve(operation.path))
-                    }
-                }
-                SyncPlan(mapping, operations)
-            }
+            plan(mappings.findByAccountId(accountId).filter { it.enabled }, selectedFormats)
         }
+
+    /** Compartilha uma consulta ao catálogo entre todas as pastas incluídas na mesma rodada. */
+    private suspend fun plan(
+        active: List<FolderMapping>, selectedFormats: Map<GoogleDocumentType, Set<String>>,
+    ): List<SyncPlan> {
+        // O catálogo só é necessário quando uma exportação está pendente. Compartilhá-lo nesta
+        // rodada evita consultar a conta para cada formato e permite nova consulta na próxima.
+        var catalog: Result<DriveExportCatalog>? = null
+        val formats = selectedFormats.mapValues { it.value.toSet() }
+        if (active.isEmpty()) return emptyList()
+        // Duas raízes podem coincidir ou uma conter a outra. Além das cópias já gravadas,
+        // os destinos dos planos anteriores ficam reservados até o fim desta comparação.
+        val protectedPaths = state.overlappingExports(active).toMutableSet()
+        return active.map { mapping ->
+            currentCoroutineContext().ensureActive()
+            val bindings = state.bindings(mapping)
+            val root = Path.of(mapping.localFolderPath).normalize()
+            val local = scanLocal(root)
+            val drive = scanDrive(mapping)
+            val policy = SyncDirectionPolicy(mapping.syncDirection, formats)
+            val planner = SyncPlanner(mapping, local, drive, bindings, policy, protectedPaths)
+            val operations = planner.compare {
+                // Uma indisponibilidade da consulta afeta somente as conversões. Guardar também
+                // essa falha evita repetir a consulta para cada documento da mesma conta.
+                val result = catalog ?: try {
+                    Result.success(listFormats())
+                } catch (failure: CredentialException) {
+                    Result.failure(failure)
+                }
+                catalog = result
+                result.getOrThrow().also {
+                    require(it.accountId == accountId) { "O catálogo pertence a outra conta." }
+                }
+            }
+            for (operation in operations) {
+                if (operation is SyncOperation.Export || operation is SyncOperation.Download) {
+                    protectedPaths.add(root.resolve(operation.path))
+                }
+            }
+            SyncPlan(mapping, operations)
+        }
+    }
 
     /**
      * Percorre os filhos imediatos de cada pasta sem recursão na pilha da JVM. Um ID repetido

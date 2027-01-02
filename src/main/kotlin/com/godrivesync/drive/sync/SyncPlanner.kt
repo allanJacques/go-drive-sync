@@ -7,6 +7,7 @@ import com.godrivesync.drive.api.DriveExportCatalog
 import com.godrivesync.drive.api.DriveExportFormat
 import com.godrivesync.drive.api.DriveFileSummary
 import com.godrivesync.drive.api.GoogleDocumentType
+import com.godrivesync.drive.auth.CredentialException
 import com.godrivesync.drive.sync.SyncOperation.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -89,6 +90,7 @@ internal class SyncPlanner(
         // FileHandler pode estar escrevendo um temporário. Ele continua reservando espaço no
         // inventário local, mas não deve originar um upload, inclusive após uma interrupção.
         val name = path.fileName.toString()
+        if (name.startsWith(PRESERVED_PREFIX)) return null
         if (name.startsWith(TRANSFER_TEMP_PREFIX) && name.endsWith(TRANSFER_TEMP_SUFFIX)) return null
         return upload(path, local, null)
     }
@@ -101,7 +103,7 @@ internal class SyncPlanner(
         path: Path, remote: DriveFileSummary, local: LocalVersion?, previous: FileBinding?,
     ): SyncOperation? {
         val writable = policy.allowsDriveChange(root.resolve(path), managed)
-        if (local == null && (previous == null || !writable)) return Download(path, remote, null)
+        if (local == null && (previous == null || !writable)) return Download(path, remote, null, previous)
         val time = remote.modifiedTime
         if (time == null || remote.size == null || remote.size < 0) {
             return Conflict(path, SyncConflict.INCOMPLETE_METADATA, remote)
@@ -112,9 +114,9 @@ internal class SyncPlanner(
             val localChanged = local != previous.local
             return when {
                 remoteChanged && localChanged -> Conflict(path, SyncConflict.BOTH_CHANGED, remote)
-                local == null -> RemoveRemote(previous)
-                remoteChanged -> Download(path, remote, local)
-                !localChanged -> UpToDate(previous)
+                local == null -> RemoveRemote(previous, remote)
+                remoteChanged -> Download(path, remote, local, previous)
+                !localChanged -> UpToDate(previous, remote)
                 writable -> upload(path, local, remote)
                 else -> null
             }
@@ -122,16 +124,16 @@ internal class SyncPlanner(
 
         checkNotNull(local)
         return when {
-            time > local.modifiedTime -> Download(path, remote, local)
+            time > local.modifiedTime -> Download(path, remote, local, previous)
             time < local.modifiedTime -> if (writable) upload(path, local, remote) else null
             remote.size != local.size -> Conflict(path, SyncConflict.SAME_TIME_DIFFERENT_SIZE, remote)
-            else -> UpToDate(FileBinding(remote.id, path, time, local))
+            else -> UpToDate(FileBinding(remote.id, path, time, local), remote)
         }
     }
 
     /** Conserva o pai remoto conhecido, inclusive o ID da raiz quando não há subpasta no caminho. */
     private fun upload(path: Path, local: LocalVersion, remote: DriveFileSummary?) =
-        Upload(path, local, remote, drive.folders[path.parent ?: Path.of("")])
+        Upload(path, local, remote, drive.folders[path.parent ?: Path.of("")], binaries[path])
 
     /**
      * Só a seleção decide o que remover. A falta de conversão no catálogo não altera a preferência,
@@ -150,13 +152,17 @@ internal class SyncPlanner(
             // A execução deve preservar essa divergência antes de retirar a cópia do caminho.
             val preserveLocal = version != null && version != previous?.local
             add(when {
-                path in local.folders || path in drive.folders -> Conflict(path, SyncConflict.AMBIGUOUS_PATH, remote)
-                mime !in selected -> RemoveExport(checkNotNull(previous), preserveLocal)
-                remote.modifiedTime == null -> Conflict(path, SyncConflict.INCOMPLETE_METADATA, remote)
+                path in local.folders || path in drive.folders -> Conflict(path, SyncConflict.AMBIGUOUS_PATH, remote, mime)
+                mime !in selected -> RemoveExport(checkNotNull(previous), preserveLocal, remote, version)
+                remote.modifiedTime == null -> Conflict(path, SyncConflict.INCOMPLETE_METADATA, remote, mime)
                 previous != null && previous.remoteModifiedTime == remote.modifiedTime && previous.local == version ->
-                    UpToDate(previous)
-                catalog().formatsFor(type).none { it.mimeType == mime } -> Unavailable(path, remote, mime)
-                else -> Export(path, remote, mime, previous, preserveLocal)
+                    UpToDate(previous, remote)
+                else -> try {
+                    if (catalog().formatsFor(type).none { it.mimeType == mime }) Unavailable(path, remote, mime)
+                    else Export(path, remote, mime, previous, preserveLocal, version)
+                } catch (failure: CredentialException) {
+                    CatalogFailure(path, remote, mime, failure.statusCode)
+                }
             })
         }
     }

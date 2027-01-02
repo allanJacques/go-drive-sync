@@ -1,7 +1,6 @@
 package com.godrivesync
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.LocalScrollbarStyle
@@ -50,6 +48,10 @@ import com.godrivesync.ui.components.Sidebar
 import com.godrivesync.ui.components.AppIcons
 import com.godrivesync.ui.navigation.AppDestination
 import com.godrivesync.ui.screens.mappings.MappingsViewModel
+import com.godrivesync.ui.screens.sync.ManualSync
+import com.godrivesync.ui.screens.sync.SyncStatus
+import com.godrivesync.drive.sync.SyncPhase
+import com.godrivesync.drive.sync.SyncProgress
 import com.godrivesync.ui.screens.mappings.MappingsScreen
 import com.godrivesync.ui.screens.mappings.MappingsState
 import com.godrivesync.ui.screens.DestinationScreen
@@ -70,6 +72,7 @@ import com.godrivesync.ui.theme.LocalAppPalette
  * @param accounts coordena confirmação de saída e preferência sobre a mesma lista do login.
  * @param mappings coordena consultas e alterações dos vínculos no H2.
  * @param folders mantém a árvore separada por conta durante a sessão.
+ * @param sync coordena o botão de cada mapeamento e o progresso compartilhado na janela.
  * @param icon imagem já carregada; null simplesmente omite a marca do cabeçalho.
  * @param themeSaveFailed informa que a aplicação visual ocorreu, mas a gravação falhou.
  * @param onRetryThemeSave solicita nova tentativa de persistência ao pai.
@@ -85,6 +88,7 @@ fun App(
     icon: Painter? = null,
     themeSaveFailed: Boolean = false,
     onRetryThemeSave: () -> Unit = {},
+    sync: ManualSync? = null,
 ) {
     // A leitura local decide a primeira tela: apresentação sem contas, Dashboard com contas salvas.
     // collectAsState converte StateFlow em estado observável; não copia tokens para a composição.
@@ -104,7 +108,9 @@ fun App(
     // O contexto escolhido explicitamente prevalece; ao iniciar ou remover essa conta,
     // usamos a preferência visual, com primeira conta como fallback determinístico.
     LaunchedEffect(loginState.accounts) {
-        folders.retainAccounts(loginState.accounts.map { it.account.id }.toSet())
+        val ids = loginState.accounts.map { it.account.id }.toSet()
+        folders.retainAccounts(ids)
+        sync?.retainAccounts(ids)
         if (loginState.accounts.none { it.account.id == mappingAccountId }) {
             mappingAccountId = (loginState.accounts.find { it.account.isDefault }
                 ?: loginState.accounts.firstOrNull())?.account?.id
@@ -184,8 +190,24 @@ fun App(
                                             val state = mappings.state.takeIf { it.accountId == account.id } ?: MappingsState()
                                             MappingsScreen(state, remember(account.id) { folders.forAccount(account) },
                                                 { mappings.open(account.id) }, mappings::show,
-                                                mappings::save, mappings::confirmRemoval)
+                                                mappings::save, mappings::confirmRemoval,
+                                                onSync = sync?.let { manual ->
+                                                    { owner, id -> if (account.id == owner) manual.start(account, id) }
+                                                }, syncBusy = sync?.busy == true, syncMappingId = sync?.mappingId)
                                         }
+                                    } else if (destination == AppDestination.SYNC && sync != null &&
+                                        sync.progress.phase != SyncPhase.IDLE) {
+                                        // O rodapé mantém a ação de cancelar. Aqui há espaço para o último caminho
+                                        // completo e o motivo da falha, inclusive com nomes compridos.
+                                        val current = sync.progress
+                                        Text("Operações concluídas · ${current.completed} de ${current.total}",
+                                            style = MaterialTheme.typography.titleMedium)
+                                        current.last?.let { last ->
+                                            Text(last.operation.path.toString())
+                                            last.exportMimeType?.let { Text("Formato · $it") }
+                                            last.message?.let { Text(it) }
+                                        }
+                                        TextButton({ destination = AppDestination.MAPPINGS }) { Text("Ver mapeamentos") }
                                     } else {
                                         DestinationScreen(destination, style, onStyleChange, themeSaveFailed,
                                             onRetryThemeSave, loginState.accounts.size) {
@@ -208,16 +230,13 @@ fun App(
                         }
                     }
                 }
-                // Rodapé ainda estático: o motor de sincronização será implementado depois.
+                // O estado do motor sobrevive à navegação e pode ser cancelado de qualquer tela.
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
-                    Text("Nenhuma sincronização em andamento", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.weight(1f))
+                    SyncStatus(sync?.progress ?: SyncProgress(), { sync?.cancel() }, Modifier.weight(1f))
                     Text("${loginState.accounts.size} conta(s) salva(s)", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
