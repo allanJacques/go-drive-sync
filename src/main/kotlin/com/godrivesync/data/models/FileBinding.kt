@@ -29,3 +29,21 @@ data class FileBinding(
         }
     }
 }
+
+/** Efeitos cujo resultado pode ficar incerto entre a chamada externa e a confirmação no H2. */
+internal enum class PendingAction { CREATE, UPDATE, FOLDER, TRASH, PUBLISH }
+
+/**
+ * Identidade e versão da operação iniciada. [parentId] protege criações na pasta prevista.
+ * [sha256] permite verificar o conteúdo efetivo após interrupção sem inferir identidade pelo nome.
+ */
+internal data class PendingSync(
+    val path: Path, val action: PendingAction, val id: String, val parentId: String? = null,
+    val exportMime: String? = null, val remoteTime: Instant? = null, val local: LocalVersion? = null,
+    val sha256: String? = null,
+) {
+    init {
+        require(id.isNotBlank() && path.root == null && path.toString().isNotEmpty() &&
+            path.normalize() == path && !path.startsWith(".."))
+    }
+}
